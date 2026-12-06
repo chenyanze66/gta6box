@@ -50,6 +50,9 @@ venv/
 Thumbs.db
 .DS_Store
 
+# 评审报告与临时文件
+reports/
+
 # 临时
 tmp/
 .dsh/
