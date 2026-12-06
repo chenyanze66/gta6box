@@ -6,7 +6,8 @@ param(
     [string]$Head = 'HEAD',
     [switch]$AllowMissingKey,
     [switch]$SelfTest,
-    [switch]$AllowMock
+    [switch]$AllowMock,
+    [ValidateSet('full','product')][string]$Scope = 'full'
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
@@ -44,11 +45,14 @@ $baseUrl = if ($env:DEEPSEEK_BASE) { $env:DEEPSEEK_BASE } else { 'https://api.de
 $model = if ($env:DEEPSEEK_MODEL) { $env:DEEPSEEK_MODEL } else { 'deepseek-chat' }
 
 Push-Location $Repo
-$diff = git diff ($Base + '...' + $Head) 2>&1 | Out-String
-$stat = git diff --stat ($Base + '...' + $Head) 2>&1 | Out-String
+$pathSpec = @()
+if ($Scope -eq 'product') { $pathSpec = @('--', 'src', 'server', 'site', 'docs') }
+$diff = git diff ($Base + '...' + $Head) @pathSpec 2>&1 | Out-String
+$stat = git diff --stat ($Base + '...' + $Head) @pathSpec 2>&1 | Out-String
 $headSha = (git rev-parse --short $Head).Trim()
 Pop-Location
 
+if ($Scope -eq 'product') { $user += '评审范围：仅产品代码（src/server/site/docs）；tools/ci 等基建不在本次范围。' }
 if ([string]::IsNullOrWhiteSpace($diff)) {
     Write-Host ('[review] ' + $Base + '..' + $Head + ' 没有差异，视为通过')
     exit 0

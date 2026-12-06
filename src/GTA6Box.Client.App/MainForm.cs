@@ -468,7 +468,7 @@ public sealed class MainForm : GlassForm
                                       : "");
             _progressText.Width = _progressBar.Width;
         }
-        catch { }
+        catch (Exception ex) { try { Shell.Log(_root, "读取进度失败: " + ex.Message); } catch { } }
     }
 
     private void EndProgress()

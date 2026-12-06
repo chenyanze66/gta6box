@@ -6,7 +6,8 @@ param(
     [switch]$NoMerge,
     [switch]$Push,
     [switch]$Promote,
-    [switch]$ConfirmRelease
+    [switch]$ConfirmRelease,
+    [ValidateSet('full','product')][string]$Scope = 'full'
 )
 $ErrorActionPreference = 'Stop'
 Push-Location $Repo
@@ -71,7 +72,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 冒烟失败，终止'; Pop-Locati
 Write-Host '=== 3/3 AI 复检 ==='
 # 评审方向：要合入的是 $From 相对 $To 的新提交，所以 diff 用 $To...$From。
 # 不要改成 From→To：那样在 dev 领先时差异为空，评审会假通过。
-$reviewArgs = @{ Repo = $Repo; Base = $To; Head = $From }
+$reviewArgs = @{ Repo = $Repo; Base = $To; Head = $From; Scope = $Scope }
 if ($env:GTA6_CI_SKIP_REVIEW -eq '1') {
     Write-Host '[gate] GTA6_CI_SKIP_REVIEW=1，本次跳过 AI 复检（仅本地演练）'
     $reviewArgs['AllowMissingKey'] = $true
