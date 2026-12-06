@@ -1,4 +1,4 @@
-﻿# 分支保护（本地 hook）：禁止直接 push 到 test / release。
+# 分支保护（本地 hook）：禁止直接 push 到 test / release。
 # 只有 gate.ps1 的合并提交可以进这两条分支。
 while read local_ref local_sha remote_ref remote_sha; do
     case "$remote_ref" in
