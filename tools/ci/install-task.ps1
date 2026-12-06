@@ -7,7 +7,9 @@ $script = Join-Path $Repo 'tools\ci\watch.ps1'
 if (-not (Test-Path $script)) { throw ('找不到守夜人脚本: ' + $script) }
 $extra = if ($EnablePush) { ' -EnablePush' } else { '' }
 $ps = (Get-Command powershell.exe).Source
-$action = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $script + '" -Repo "' + $Repo + '"' + $extra)
+$q = [char]34
+$argLine = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ' + $q + $script + $q + ' -Repo ' + $q + $Repo + $q + $extra
+$action = New-ScheduledTaskAction -Execute $ps -Argument $argLine
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
 $existing = Get-ScheduledTask -TaskName 'GTA6Box-CI-Watch' -ErrorAction SilentlyContinue

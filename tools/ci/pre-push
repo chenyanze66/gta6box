@@ -1,23 +1,34 @@
 #!/bin/sh
 # 分支保护：禁止直接 push 到 test / release。
-# 门禁 gate.ps1 会在推送前写一个一次性令牌 .git/gate-approved（含时间戳），
-# 钩子校验令牌新鲜度（120 秒内）并立即删除，用完即失效。
+# gate.ps1 推送前写一次性令牌 .git/gate-approved，每行：
+#   时间戳|随机串|refs/heads/xxx|commit sha
+# 钩子只放行「令牌里逐条命中」的 ref+SHA，用完整、过期或篡改的令牌都不放行。
 guard="$(git rev-parse --git-dir)/gate-approved"
-if [ -f "$guard" ]; then
-  ts=$(cut -d'|' -f1 "$guard" 2>/dev/null)
-  now=$(date +%s)
-  if [ -n "$ts" ] && [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -lt 120 ]; then
-    rm -f "$guard"
-    exit 0
-  fi
-  rm -f "$guard"
-fi
+reject=0
 while read local_ref local_sha remote_ref remote_sha; do
     case "$remote_ref" in
         refs/heads/test|refs/heads/release)
-            echo "[hook] 拒绝直接推送到 ${remote_ref#refs/heads/}：请走 tools/ci/gate.ps1" >&2
-            exit 1
+            ok=0
+            if [ -f "$guard" ]; then
+                now=$(date +%s)
+                while IFS='|' read -r ts nonce ref sha; do
+                    case "$ts" in ''|*[!0-9]*) continue;; esac
+                    age=$((now - ts))
+                    [ "$age" -ge 0 ] || continue
+                    [ "$age" -lt 120 ] || continue
+                    [ "$ref" = "$remote_ref" ] || continue
+                    [ "$sha" = "$local_sha" ] || continue
+                    ok=1
+                    break
+                done < "$guard"
+            fi
+            if [ "$ok" -ne 1 ]; then
+                echo "[hook] 拒绝直接推送到 ${remote_ref#refs/heads/}：请走 tools/ci/gate.ps1" >&2
+                reject=1
+            fi
             ;;
     esac
 done
+if [ -f "$guard" ]; then rm -f "$guard"; fi
+if [ "$reject" -ne 0 ]; then exit 1; fi
 exit 0

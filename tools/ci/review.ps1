@@ -5,7 +5,8 @@ param(
     [string]$Base = 'dev',
     [string]$Head = 'HEAD',
     [switch]$AllowMissingKey,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [switch]$AllowMock
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }

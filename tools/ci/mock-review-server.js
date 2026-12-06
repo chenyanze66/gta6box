@@ -10,7 +10,7 @@ const makeReport = (withP1) => [
   '## 代码评审要求审查',
   '1. **提交行数检查**：通过',
   '',
-  '## 评审日期：' + new Date().toISOString().slice(0, 16).replace('T', ' '),
+  '## 评审日期：' + new Date().toLocaleString('sv-SE').slice(0, 16),
   '',
   '## 当前模型：mock-reviewer',
   '',
