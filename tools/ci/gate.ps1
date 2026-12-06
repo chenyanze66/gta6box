@@ -20,7 +20,7 @@ function Invoke-GatePush([string[]]$Refs) {
         $ref = 'refs/heads/' + $name
         $sha = (git rev-parse --verify $ref).Trim()
         if ($LASTEXITCODE -ne 0 -or -not $sha) { throw ('取不到 ' + $name + ' 的提交号') }
-        $lines += ($epoch.ToString() + '|' + [guid]::NewGuid().ToString('N') + '|' + $ref + '|' + $sha)
+        $lines += ([guid]::NewGuid().ToString('N') + '|' + $ref + '|' + $sha)
     }
     Set-Content -Path $guard -Value $lines -Encoding ASCII
     try {
@@ -42,9 +42,14 @@ if ($Promote) {
 }
 
 # 没有可合入的提交就别跑评审：否则 diff 为空会假通过
-$aheadRaw = git rev-list --count ($To + '..' + $From) 2>$null
-if ($LASTEXITCODE -ne 0) { Write-Host ('[gate] git rev-list 失败（分支 ' + $To + '/' + $From + ' 是否存在？）'); Pop-Location; exit 1 }
-$aheadCount = [int]($aheadRaw | Select-Object -First 1)
+$aheadRaw = @(git rev-list --count ($To + '..' + $From) 2>$null)
+$countRc = $LASTEXITCODE
+if ($countRc -ne 0 -or $aheadRaw.Count -eq 0) {
+    Write-Host ('[gate] git rev-list 失败（退出码 ' + $countRc + '，检查分支 ' + $To + '/' + $From + ' 是否存在）')
+    Pop-Location
+    exit 1
+}
+$aheadCount = [int]([string]$aheadRaw[0]).Trim()
 if ($aheadCount -eq 0) {
     Write-Host ('[gate] ' + $From + ' 没有领先 ' + $To + ' 的提交，无需合并')
     Pop-Location

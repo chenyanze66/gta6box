@@ -67,7 +67,7 @@ while ($true) {
             $outFile = Join-Path $logDir 'last-gate.out'
             $errFile = Join-Path $logDir 'last-gate.err'
             $gateScript = Join-Path $Repo 'tools\ci\gate.ps1'
-            $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $gateScript, '-Repo', $Repo)
+            $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $gateScript + '"'), '-Repo', ('"' + $Repo + '"'))
             if (-not $EnablePush) { $argList += '-NoMerge' }
             if ($EnablePush) { $argList += '-Push' }
             $proc = Start-Process powershell -ArgumentList $argList -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile -RedirectStandardError $errFile
