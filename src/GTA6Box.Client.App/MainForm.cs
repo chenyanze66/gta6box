@@ -28,6 +28,7 @@ public sealed class MainForm : GlassForm
     private Label? _progressText;
     private GlassCard? _logCard;
     private Label? _stateLine;
+    private bool _progressActive;
     private Panel? _detailsPanel;
     private LinkLabel? _detailsLink;
     private Label? _versionFoot;
@@ -428,9 +429,7 @@ public sealed class MainForm : GlassForm
             var file = Path.Combine(_root, "data", "progress.json");
             if (!File.Exists(file))
             {
-                _progressBar.Visible = false;
-                _progressText!.Text = "";
-                _progressText.Visible = false;
+                EndProgress();
                 return;
             }
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
@@ -441,9 +440,7 @@ public sealed class MainForm : GlassForm
             {
                 // 过期就直接删掉，避免下次刷新又看到上一次的旧进度
                 try { File.Delete(file); } catch { }
-                _progressBar.Visible = false;
-                _progressText!.Visible = false;
-                _progressText.Text = "";
+                EndProgress();
                 return;
             }
             var pct = root.GetProperty("percent").GetInt32();
@@ -452,6 +449,10 @@ public sealed class MainForm : GlassForm
             var total = root.TryGetProperty("total", out var t) ? t.GetInt64() : 0;
             _progressBar.Visible = true;
             _progressText!.Visible = true;
+            // 正在更新时，状态行不能还显示上一次的「排队中，N 秒后重试」
+            _progressActive = true;
+            if (_stateLine is not null) _stateLine.Text = "正在更新运行环境";
+            if (_stateVer is not null) _stateVer.Text = "";
             _progressBar.Value = Math.Clamp(pct, 0, 100);
             var label = phase switch
             {
@@ -468,6 +469,19 @@ public sealed class MainForm : GlassForm
             _progressText.Width = _progressBar.Width;
         }
         catch { }
+    }
+
+    private void EndProgress()
+    {
+        _progressBar!.Visible = false;
+        _progressText!.Visible = false;
+        _progressText.Text = "";
+        if (_progressActive)
+        {
+            _progressActive = false;
+            try { RefreshStatus(Shell.ReadLast(_root)); } catch { }
+        }
+        if (_stateLine is not null) _stateLine.Invalidate();
     }
 
     /// <summary>读日志文件并交给自绘面板；用户翻到上面时不强行跳回底部。</summary>
