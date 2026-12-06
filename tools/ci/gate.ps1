@@ -18,7 +18,7 @@ function Invoke-GatePush([string[]]$Refs) {
     $lines = @()
     foreach ($name in $Refs) {
         $ref = 'refs/heads/' + $name
-        $sha = (git rev-parse $name).Trim()
+        $sha = (git rev-parse --verify $ref).Trim()
         if ($LASTEXITCODE -ne 0 -or -not $sha) { throw ('取不到 ' + $name + ' 的提交号') }
         $lines += ($epoch.ToString() + '|' + [guid]::NewGuid().ToString('N') + '|' + $ref + '|' + $sha)
     }

@@ -1,5 +1,5 @@
 ﻿# 守夜人：检查 origin/dev 是否领先 origin/test，领先就跑门禁。
-# 默认只检查不推送；确认要自动合并推送时加 -EnablePush；同 head 不重复跑（-Force 强制）。
+# 默认只检查不推送；确认自动合并推送加 -EnablePush；同一提交仅在已合并后跳过（-Force 强制重跑）。
 param(
     [string]$Repo = '',
     [int]$IntervalSec = 60,
@@ -25,7 +25,8 @@ function Read-Stamp() {
     try { if (Test-Path $stampFile) { return ([IO.File]::ReadAllText($stampFile)).Trim() } } catch { }
     return ''
 }
-Say ('守夜人启动，每 ' + $IntervalSec + ' 秒检查一次，推送=' + $EnablePush)
+$modeText = if ($EnablePush) { '启用' } else { '禁用' }
+Say ('守夜人启动，每 ' + $IntervalSec + ' 秒检查一次，推送=' + $modeText)
 $rc = 0
 $failStreak = 0
 while ($true) {
@@ -55,28 +56,29 @@ while ($true) {
             $failStreak = 0
             if ($Once) { Say '没有待合并的提交'; exit 0 }
         } else {
-            if (-not $Force -and (Read-Stamp) -eq $headSha) {
+            $stamp = Read-Stamp
+            if (-not $Force -and $stamp -eq ($headSha + '|merged')) {
                 $failStreak = 0
-                if ($Once) { Say ('同一批提交已检查过（' + $headSha.Substring(0,7) + '），跳过'); exit 0 }
+                if ($Once) { Say ('同一批提交已合入过（' + $headSha.Substring(0,7) + '），跳过'); exit 0 }
                 Start-Sleep -Seconds $IntervalSec
                 continue
             }
-            Say ('发现 dev 领先 test ' + $ahead.Count + ' 个提交，开始跑门禁（推送=' + $EnablePush + '）')
-            $gateArgs = @{ Repo = $Repo; NoMerge = (-not $EnablePush); Push = $EnablePush }
-            $saved = $ErrorActionPreference
-            $outText = ''
-            try {
-                $ErrorActionPreference = 'Continue'
-                $gateScript = Join-Path $Repo 'tools\ci\gate.ps1'
-                $outText = (& powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript @gateArgs 2>&1 | Out-String)
-                $rc = $LASTEXITCODE
-            } finally {
-                $ErrorActionPreference = $saved
-            }
-            foreach ($outLine in ($outText -split '\r?\n')) {
+            Say ('发现 dev 领先 test ' + $ahead.Count + ' 个提交，开始跑门禁')
+            $outFile = Join-Path $logDir 'last-gate.out'
+            $errFile = Join-Path $logDir 'last-gate.err'
+            $gateScript = Join-Path $Repo 'tools\ci\gate.ps1'
+            $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $gateScript, '-Repo', $Repo)
+            if (-not $EnablePush) { $argList += '-NoMerge' }
+            if ($EnablePush) { $argList += '-Push' }
+            $proc = Start-Process powershell -ArgumentList $argList -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+            $rc = $proc.ExitCode
+            $outText = [string](Get-Content $outFile -Raw -ErrorAction SilentlyContinue)
+            $errText = [string](Get-Content $errFile -Raw -ErrorAction SilentlyContinue)
+            foreach ($outLine in (($outText + [Environment]::NewLine + $errText) -split '\r?\n')) {
                 if ($outLine.Trim().Length -gt 0) { Add-Content -Path $log -Value ('        ' + $outLine) -Encoding UTF8 }
             }
-            try { [IO.File]::WriteAllText($stampFile, $headSha) } catch { }
+            $stampValue = if ($rc -eq 0 -and $EnablePush) { $headSha + '|merged' } else { $headSha + '|checked' }
+            try { [IO.File]::WriteAllText($stampFile, $stampValue) } catch { }
             Say ('门禁退出码 ' + $rc)
             if ($rc -eq 0) { $failStreak = 0 } else { $failStreak++ }
             if ($Once) { exit $rc }

@@ -2,7 +2,7 @@
 # 分支保护：禁止直接 push 到 test / release。
 # gate.ps1 推送前写一次性令牌 .git/gate-approved，每行：
 #   时间戳|随机串|refs/heads/xxx|commit sha
-# 钩子只放行「令牌里逐条命中」的 ref+SHA，用完整、过期或篡改的令牌都不放行。
+# 令牌是「单次 push 会话」语义：一个 push 可带多个 ref，逐条匹配；循环结束后才删除。
 guard="$(git rev-parse --git-dir)/gate-approved"
 reject=0
 while read local_ref local_sha remote_ref remote_sha; do
