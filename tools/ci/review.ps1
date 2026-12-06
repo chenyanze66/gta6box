@@ -98,6 +98,11 @@ $userText = $user -join [string][char]10
 $promptFile = Join-Path $Repo 'tools\ci\review-prompt.md'
 if (-not (Test-Path $promptFile)) { Write-Host '[review] 找不到 review-prompt.md'; exit 4 }
 $system = [IO.File]::ReadAllText($promptFile, [Text.Encoding]::UTF8)
+$rulesFile = Join-Path $Repo 'tools\ci\review-rules.md'
+if (Test-Path $rulesFile) {
+    # 项目规矩优先于技能默认规则
+    $system = [IO.File]::ReadAllText($rulesFile, [Text.Encoding]::UTF8) + [Environment]::NewLine + '---' + [Environment]::NewLine + $system
+}
 
 $body = @{
     model = $model

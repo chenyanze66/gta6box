@@ -66,10 +66,12 @@ Write-Host '=== 1/3 构建 ==='
 & (Join-Path $Repo 'tools\ci\build.ps1') -Repo $Repo
 if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 构建失败，终止'; Pop-Location; exit 1 }
 
+$env:GTA6_BUILD_RESULT = '通过（0 错误）'
 Write-Host '=== 2/3 冒烟 ==='
 & (Join-Path $Repo 'tools\ci\smoke.ps1') -Repo $Repo
 if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 冒烟失败，终止'; Pop-Location; exit 1 }
 
+$env:GTA6_SMOKE_RESULT = '通过'
 Write-Host '=== 3/3 AI 复检 ==='
 # 评审方向：要合入的是 $From 相对 $To 的新提交，所以 diff 用 $To...$From。
 # 不要改成 From→To：那样在 dev 领先时差异为空，评审会假通过。
