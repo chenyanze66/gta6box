@@ -1,6 +1,7 @@
 #!/bin/sh
-# 分支保护（本地 hook）：禁止直接 push 到 test / release。
-# 只有 gate.ps1 的合并提交可以进这两条分支。
+# 分支保护：禁止直接 push 到 test / release。
+# 门禁（gate.ps1）通过时会设置 GTA6_CI_APPROVED=1，允许它推送。
+if [ "$GTA6_CI_APPROVED" = "1" ]; then exit 0; fi
 while read local_ref local_sha remote_ref remote_sha; do
     case "$remote_ref" in
         refs/heads/test|refs/heads/release)

@@ -1,7 +1,10 @@
 ﻿# 把守夜人注册成登录自启的计划任务（只跑一次）。
-param([string]$Repo = 'D:\Apps\GTA6Box')
-$ps = (Get-Command powershell.exe).Source
+param([string]$Repo = '')
+$ErrorActionPreference = 'Stop'
+if (-not $Repo) { $Repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent }
 $script = Join-Path $Repo 'tools\ci\watch.ps1'
+if (-not (Test-Path $script)) { throw ('找不到守夜人脚本: ' + $script) }
+$ps = (Get-Command powershell.exe).Source
 $action = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $script + '"')
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
