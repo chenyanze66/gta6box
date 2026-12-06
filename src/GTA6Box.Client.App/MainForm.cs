@@ -451,7 +451,12 @@ public sealed class MainForm : GlassForm
             _progressText!.Visible = true;
             // 正在更新时，状态行不能还显示上一次的「排队中，N 秒后重试」
             _progressActive = true;
-            if (_stateLine is not null) _stateLine.Text = "正在更新运行环境";
+            // 只在状态行还是「排队/重试/空」时才接管，避免覆盖更精确的状态
+            var curText = _stateLine?.Text ?? "";
+            if (curText.Length == 0 || curText.Contains("排队") || curText.Contains("重试") || curText.Contains("更新"))
+            {
+                if (_stateLine is not null) _stateLine.Text = "正在更新运行环境";
+            }
             if (_stateVer is not null) _stateVer.Text = "";
             _progressBar.Value = Math.Clamp(pct, 0, 100);
             var label = phase switch
