@@ -1,0 +1,95 @@
+﻿# 流水线第 3 步：AI 复检（独立评审 agent，DeepSeek API）。
+# 规则：报告里出现 P1 或 P2 即打回；API 不可用视为失败（不放行）。
+param(
+    [string]$Repo = 'D:\Apps\GTA6Box',
+    [string]$Base = 'dev',
+    [string]$Head = 'HEAD',
+    [switch]$AllowMissingKey
+)
+$ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
+$key = $env:DEEPSEEK_API_KEY
+if (-not $key) {
+    if ($AllowMissingKey) { Write-Host '[review] 没有 DEEPSEEK_API_KEY，跳过（仅本地演练）'; exit 0 }
+    Write-Host '[review] 缺少 DEEPSEEK_API_KEY，无法评审 → 按失败处理'
+    exit 4
+}
+$baseUrl = if ($env:DEEPSEEK_BASE) { $env:DEEPSEEK_BASE } else { 'https://api.deepseek.com' }
+$model = if ($env:DEEPSEEK_MODEL) { $env:DEEPSEEK_MODEL } else { 'deepseek-chat' }
+
+Push-Location $Repo
+$diff = git diff ($Base + '...' + $Head) 2>&1 | Out-String
+$stat = git diff --stat ($Base + '...' + $Head) 2>&1 | Out-String
+$headSha = (git rev-parse --short $Head).Trim()
+Pop-Location
+
+if ([string]::IsNullOrWhiteSpace($diff)) {
+    Write-Host ('[review] ' + $Base + '..' + $Head + ' 没有差异，视为通过')
+    exit 0
+}
+if ($diff.Length -gt 200000) { $diff = $diff.Substring(0, 200000) + "`n...(diff 过长已截断)" }
+
+$files = @(($stat -split "`n") | Where-Object { $_ -match '\|' }).Count
+$added = ([regex]::Matches($diff, '(?m)^\+(?!\+\+)')).Count
+$removed = ([regex]::Matches($diff, '(?m)^-(?!--)')).Count
+$now = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+
+$user = @()
+$user += '## 评审上下文信息'
+$user += ('当前时间：' + $now)
+$user += '评审策略：深度评审'
+$user += ('变更文件数：' + $files)
+$user += ('增加行数：' + $added)
+$user += ('删除行数：' + $removed)
+$user += ('总修改行数：' + ($added + $removed))
+$user += ''
+$user += ('## 待评审的 git diff（' + $Base + '...' + $Head + '，' + $headSha + '）')
+$user += '```diff'
+$user += $diff
+$user += '```'
+$userText = $user -join "`n"
+
+$promptFile = Join-Path $Repo 'tools\ci\review-prompt.md'
+if (-not (Test-Path $promptFile)) { Write-Host '[review] 找不到 review-prompt.md'; exit 4 }
+$system = [IO.File]::ReadAllText($promptFile, [Text.Encoding]::UTF8)
+
+$body = @{
+    model = $model
+    messages = @(
+        @{ role = 'system'; content = $system },
+        @{ role = 'user'; content = $userText }
+    )
+    temperature = 0.1
+    stream = $false
+} | ConvertTo-Json -Depth 6 -Compress
+
+Write-Host ('[review] 提交评审：' + $model + ' / ' + $files + ' 文件 / +' + $added + ' -' + $removed)
+try {
+    $resp = Invoke-RestMethod -Method Post -Uri ($baseUrl.TrimEnd('/') + '/chat/completions') `
+        -Headers @{ Authorization = ('Bearer ' + $key) } -ContentType 'application/json; charset=utf-8' `
+        -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600
+} catch {
+    Write-Host ('[review] API 调用失败：' + $_.Exception.Message)
+    exit 4
+}
+
+$text = $resp.choices[0].message.content
+$reportDir = Join-Path $Repo 'reports\ai-review'
+New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
+$reportPath = Join-Path $reportDir ((Get-Date).ToString('yyyyMMdd-HHmmss') + '-' + $headSha + '.md')
+[IO.File]::WriteAllText($reportPath, $text, [Text.Encoding]::UTF8)
+Write-Host ('[review] 报告：' + $reportPath)
+
+$usage = $resp.usage
+if ($usage) { Write-Host ('[review] token：入 ' + $usage.prompt_tokens + ' / 出 ' + $usage.completion_tokens) }
+
+$p1 = ([regex]::Matches($text, '(?m)^\|\s*P1\s*\|')).Count
+$p2 = ([regex]::Matches($text, '(?m)^\|\s*P2\s*\|')).Count
+$hasHeader = $text.TrimStart().StartsWith('# 代码评审报告')
+
+Write-Host ('[review] P1=' + $p1 + '  P2=' + $p2)
+if (-not $hasHeader) { Write-Host '[review] 返回内容不是标准报告格式 → 打回'; exit 3 }
+if ($p1 -gt 0 -or $p2 -gt 0) { Write-Host '[review] 存在 P1/P2 → 打回'; exit 3 }
+Write-Host '[review] 通过'
+exit 0
