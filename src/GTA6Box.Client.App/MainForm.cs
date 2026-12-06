@@ -29,7 +29,6 @@ public sealed class MainForm : GlassForm
     private GlassCard? _logCard;
     private Label? _stateLine;
     private bool _progressActive;
-    private bool _progressPaused;   // EndProgress 期间暂停刷新，避免重入
     private Panel? _detailsPanel;
     private LinkLabel? _detailsLink;
     private Label? _versionFoot;
@@ -424,7 +423,6 @@ public sealed class MainForm : GlassForm
     /// <summary>读 data/progress.json，显示实时下载进度；15 秒没更新就当没在跑。</summary>
     private void RefreshProgress()
     {
-        if (_progressPaused) return;
         if (_progressBar is null || _progressText is null) return;
         try
         {
@@ -480,11 +478,9 @@ public sealed class MainForm : GlassForm
         if (_progressActive)
         {
             _progressActive = false;
-            // 暂停标志：EndProgress → RefreshStatus 期间定时器若再次触发 RefreshProgress，直接返回
-            _progressPaused = true;
-            try { RefreshStatus(Shell.ReadLast(_root)); }
-            catch (Exception ex) { try { Shell.Log(_root, "刷新状态失败: " + ex.Message); } catch { } }
-        finally { _progressPaused = false; }
+            // 延迟到消息循环之后刷新，避免在进度刷新栈内重入
+            try { BeginInvoke(new Action(() => { try { RefreshStatus(Shell.ReadLast(_root)); } catch { } })); }
+            catch { try { RefreshStatus(Shell.ReadLast(_root)); } catch { } }
         }
         if (_stateLine is not null) _stateLine.Invalidate();
     }
