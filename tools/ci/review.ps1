@@ -90,9 +90,13 @@ $body = @{
 
 Write-Host ('[review] 提交评审：' + $model + ' / ' + $files + ' 文件 / +' + $added + ' -' + $removed)
 try {
-    $resp = Invoke-RestMethod -Method Post -Uri ($baseUrl.TrimEnd('/') + '/chat/completions') `
+    $wr = Invoke-WebRequest -Method Post -Uri ($baseUrl.TrimEnd('/') + '/chat/completions') `
         -Headers @{ Authorization = ('Bearer ' + $key) } -ContentType 'application/json; charset=utf-8' `
-        -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600
+        -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600 -UseBasicParsing
+    # PowerShell 5.1 默认按 Latin-1 解 JSON，这里强制用 UTF-8，避免中文乱码
+    $rawBytes = $wr.RawContentStream.ToArray()
+    $rawText = [Text.Encoding]::UTF8.GetString($rawBytes)
+    $resp = $rawText | ConvertFrom-Json
 } catch {
     Write-Host ('[review] API 调用失败：' + $_.Exception.Message)
     exit 4
@@ -110,7 +114,8 @@ if ($usage) { Write-Host ('[review] token：入 ' + $usage.prompt_tokens + ' / �
 
 $p1 = ([regex]::Matches($text, '(?m)^\|\s*P1\s*\|')).Count
 $p2 = ([regex]::Matches($text, '(?m)^\|\s*P2\s*\|')).Count
-$hasHeader = $text.TrimStart().StartsWith('# 代码评审报告')
+$probe = $text.TrimStart([char]0xFEFF, ' ', [char]9, [char]13, [char]10)
+$hasHeader = $probe.StartsWith('# 代码评审报告')
 
 Write-Host ('[review] P1=' + $p1 + '  P2=' + $p2)
 if (-not $hasHeader) { Write-Host '[review] 返回内容不是标准报告格式 → 打回'; exit 3 }
