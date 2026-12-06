@@ -1,0 +1,55 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{04373033-FCD9-4C1D-9FB1-B30665E64FC8}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GTA6Box.Core", "src\GTA6Box.Core\GTA6Box.Core.csproj", "{C6B6C3FA-0924-47B4-9B8E-B27EDDE178D1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GTA6Box.Cli", "src\GTA6Box.Cli\GTA6Box.Cli.csproj", "{62A78DAD-1649-4F41-A080-E21D45EFD93C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GTA6Box.Client.Core", "src\GTA6Box.Client.Core\GTA6Box.Client.Core.csproj", "{4BA283C3-3F52-4EB4-A2EC-16E6EF338D3E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GTA6Box.Client", "src\GTA6Box.Client\GTA6Box.Client.csproj", "{E6F8DB96-AFB7-4A7A-8EA8-157C22B4CF4A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GTA6Box.Client.App", "src\GTA6Box.Client.App\GTA6Box.Client.App.csproj", "{5C42C162-D0F8-4BBC-8FA3-D644CF6725C9}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{C6B6C3FA-0924-47B4-9B8E-B27EDDE178D1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C6B6C3FA-0924-47B4-9B8E-B27EDDE178D1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C6B6C3FA-0924-47B4-9B8E-B27EDDE178D1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C6B6C3FA-0924-47B4-9B8E-B27EDDE178D1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{62A78DAD-1649-4F41-A080-E21D45EFD93C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{62A78DAD-1649-4F41-A080-E21D45EFD93C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{62A78DAD-1649-4F41-A080-E21D45EFD93C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{62A78DAD-1649-4F41-A080-E21D45EFD93C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4BA283C3-3F52-4EB4-A2EC-16E6EF338D3E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4BA283C3-3F52-4EB4-A2EC-16E6EF338D3E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4BA283C3-3F52-4EB4-A2EC-16E6EF338D3E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4BA283C3-3F52-4EB4-A2EC-16E6EF338D3E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E6F8DB96-AFB7-4A7A-8EA8-157C22B4CF4A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E6F8DB96-AFB7-4A7A-8EA8-157C22B4CF4A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E6F8DB96-AFB7-4A7A-8EA8-157C22B4CF4A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E6F8DB96-AFB7-4A7A-8EA8-157C22B4CF4A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5C42C162-D0F8-4BBC-8FA3-D644CF6725C9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5C42C162-D0F8-4BBC-8FA3-D644CF6725C9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5C42C162-D0F8-4BBC-8FA3-D644CF6725C9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5C42C162-D0F8-4BBC-8FA3-D644CF6725C9}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{C6B6C3FA-0924-47B4-9B8E-B27EDDE178D1} = {04373033-FCD9-4C1D-9FB1-B30665E64FC8}
+		{62A78DAD-1649-4F41-A080-E21D45EFD93C} = {04373033-FCD9-4C1D-9FB1-B30665E64FC8}
+		{4BA283C3-3F52-4EB4-A2EC-16E6EF338D3E} = {04373033-FCD9-4C1D-9FB1-B30665E64FC8}
+		{E6F8DB96-AFB7-4A7A-8EA8-157C22B4CF4A} = {04373033-FCD9-4C1D-9FB1-B30665E64FC8}
+		{5C42C162-D0F8-4BBC-8FA3-D644CF6725C9} = {04373033-FCD9-4C1D-9FB1-B30665E64FC8}
+	EndGlobalSection
+EndGlobal

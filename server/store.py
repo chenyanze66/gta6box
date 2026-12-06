@@ -1,0 +1,940 @@
+"""SQLite 存储：设备、名额、上报、事件、指令。管理后台读接口全部从这里取数。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+DB_PATH = os.path.join(os.environ.get("GTA6_DATA_DIR", "data"), "gta6.db")
+
+LEASE_TTL = 600
+NO_PROGRESS_STEAL = 300
+RETRY_MIN, RETRY_MAX = 60, 180
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS devices (
+    id          TEXT PRIMARY KEY,
+    token       TEXT NOT NULL,
+    fingerprint TEXT NOT NULL UNIQUE,
+    first_seen  REAL NOT NULL,
+    last_seen   REAL NOT NULL,
+    client_ver  TEXT,
+    payload_ver TEXT,
+    platform    TEXT,
+    gpu         TEXT,
+    host        TEXT,
+    note        TEXT,
+    diag_at     REAL
+);
+CREATE TABLE IF NOT EXISTS users (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    username     TEXT UNIQUE NOT NULL,
+    pwd_hash     TEXT NOT NULL,
+    salt         TEXT NOT NULL,
+    role         TEXT NOT NULL DEFAULT 'admin',
+    created_at   REAL NOT NULL,
+    last_login   REAL,
+    disabled     INTEGER NOT NULL DEFAULT 0,
+    created_by   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token      TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    ip         TEXT
+);
+
+CREATE TABLE IF NOT EXISTS codes (
+    code       TEXT PRIMARY KEY,
+    created_at REAL NOT NULL,
+    used_at    REAL,
+    device_id  TEXT,
+    note       TEXT,
+    disabled   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS slot (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    owner         TEXT,
+    lease         TEXT,
+    acquired_at   REAL,
+    expires_at    REAL,
+    last_progress REAL,
+    bytes_done    INTEGER DEFAULT 0,
+    bytes_total   INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS reports (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    device     TEXT,
+    kind       TEXT,
+    version    TEXT,
+    ok         INTEGER,
+    detail     TEXT,
+    summary    TEXT,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL,
+    detail     TEXT,
+    actor      TEXT,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS instructions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    device     TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    done_at    REAL
+);
+"""
+
+
+@contextmanager
+def db() -> Iterator[sqlite3.Connection]:
+    conn = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=30000")
+        yield conn
+    finally:
+        conn.close()
+
+
+def _columns(c: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in c.execute("PRAGMA table_info(" + table + ")")}
+
+
+def _migrate(c: sqlite3.Connection) -> None:
+    """老库升级：CREATE TABLE IF NOT EXISTS 不会补列。"""
+    wanted = {
+        "devices": {"note": "TEXT", "diag_at": "REAL", "uninstalled_at": "REAL",
+                    "app_running": "INTEGER NOT NULL DEFAULT 0", "app_seen": "REAL",
+                    "boost": "INTEGER NOT NULL DEFAULT 0", "boost_at": "REAL", "queued_at": "REAL",
+                    "cpu": "TEXT", "ram_mb": "INTEGER",
+                    "extract_phase": "TEXT", "extract_percent": "INTEGER", "extract_file": "TEXT",
+                    "extract_at": "REAL"},
+        "reports": {"summary": "TEXT", "gpu": "TEXT", "duration_s": "REAL", "os": "TEXT"},
+    }
+    for table, cols in wanted.items():
+        existing = _columns(c, table)
+        for name, ddl in cols.items():
+            if name not in existing:
+                c.execute("ALTER TABLE " + table + " ADD COLUMN " + name + " " + ddl)
+                print("migrated: " + table + "." + name)
+
+
+def init() -> None:
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    with db() as c:
+        c.executescript(SCHEMA)
+        _migrate(c)
+        c.execute("INSERT OR IGNORE INTO slot (id) VALUES (1)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_codes_device ON codes(device_id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)")
+
+
+# ---------------- 客户端接口（沿用） ----------------
+
+def register(fingerprint: str, client_ver: str | None, payload_ver: str | None,
+             platform: str | None, gpu: str | None, host: str | None,
+             code: str | None = None, cpu: str | None = None, ram_mb: int | None = None) -> dict[str, Any]:
+    now = time.time()
+    device_id = "dev_" + hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:10]
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT * FROM devices WHERE fingerprint = ?", (fingerprint,)).fetchone()
+        if not row:
+            # 新设备：必须有可用激活码
+            normalized = (code or "").strip().upper()
+            if not normalized:
+                c.execute("ROLLBACK")
+                raise PermissionError("需要激活码")
+            cr = c.execute("SELECT * FROM codes WHERE code = ?", (normalized,)).fetchone()
+            if not cr:
+                c.execute("ROLLBACK")
+                raise PermissionError("激活码不存在")
+            if cr["disabled"]:
+                c.execute("ROLLBACK")
+                raise PermissionError("激活码已停用")
+            if cr["device_id"] and cr["device_id"] != device_id:
+                c.execute("ROLLBACK")
+                raise PermissionError("激活码已被其他机器使用")
+        if row:
+            c.execute("UPDATE devices SET last_seen=?, client_ver=COALESCE(?,client_ver), "
+                      "payload_ver=COALESCE(?,payload_ver), platform=COALESCE(?,platform), "
+                      "gpu=COALESCE(?,gpu), host=COALESCE(?,host), "
+                      "cpu=COALESCE(?,cpu), ram_mb=COALESCE(?,ram_mb) WHERE id=?",
+                      (now, client_ver, payload_ver, platform, gpu, host, cpu, ram_mb, row["id"]))
+            c.execute("COMMIT")
+            return {"device_id": row["id"], "token": row["token"], "new": False}
+        token = secrets.token_hex(16)
+        c.execute("INSERT INTO devices (id, token, fingerprint, first_seen, last_seen, client_ver, "
+                  "payload_ver, platform, gpu, host, cpu, ram_mb) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (device_id, token, fingerprint, now, now, client_ver, payload_ver, platform, gpu, host,
+                   cpu, ram_mb))
+        # 绑定激活码（记录谁用的、什么时候）
+        c.execute("UPDATE codes SET device_id=?, used_at=COALESCE(used_at, ?) WHERE code=?",
+                  (device_id, now, (code or "").strip().upper()))
+        c.execute("COMMIT")
+        return {"device_id": device_id, "token": token, "new": True}
+
+
+CODE_ALPHABET = "ACDEFGHJKLMNPQRTUVWXY34679"
+
+
+def _new_code() -> str:
+    parts = []
+    for _ in range(3):
+        parts.append("".join(secrets.choice(CODE_ALPHABET) for _ in range(4)))
+    return "GTA6-" + "-".join(parts)
+
+
+def codes_generate(count: int, note: str | None) -> list[str]:
+    now = time.time()
+    made: list[str] = []
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        while len(made) < count:
+            code = _new_code()
+            try:
+                c.execute("INSERT INTO codes (code, created_at, note) VALUES (?,?,?)", (code, now, note))
+                made.append(code)
+            except sqlite3.IntegrityError:
+                continue
+        c.execute("COMMIT")
+    return made
+
+
+def codes_list(q: str | None = None, limit: int = 500, sort: str = "used",
+               status: str | None = None) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM codes"
+    where: list[str] = []
+    args: list[Any] = []
+    if q:
+        where.append("(code LIKE ? OR device_id LIKE ? OR IFNULL(note,'') LIKE ?)")
+        like = "%" + q.strip().upper() + "%"
+        args += [like, like, like]
+    if status == "used":
+        where.append("device_id IS NOT NULL AND device_id <> ''")
+    elif status == "free":
+        where.append("(device_id IS NULL OR device_id = '') AND IFNULL(disabled,0) = 0")
+    elif status == "disabled":
+        where.append("IFNULL(disabled,0) = 1")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    # used：已绑定设备的排前面（这些才需要维护）；newest：纯按时间
+    if sort == "newest":
+        sql += " ORDER BY created_at DESC LIMIT ?"
+    else:
+        sql += (" ORDER BY CASE WHEN device_id IS NOT NULL AND device_id <> '' THEN 0 ELSE 1 END,"
+                " CASE WHEN disabled = 1 THEN 1 ELSE 0 END, created_at DESC LIMIT ?")
+    args.append(limit)
+    with db() as c:
+        return [dict(r) for r in c.execute(sql, args)]
+
+
+ROLES = ("maintainer", "admin", "super")
+ROLE_RANK = {"maintainer": 1, "admin": 2, "super": 3}
+
+
+def _hash(pwd: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", pwd.encode("utf-8"), bytes.fromhex(salt), 200_000).hex()
+
+
+def users_bootstrap() -> str | None:
+    """首次启动建一个 super 账号，返回明文密码（只返回一次）。"""
+    with db() as c:
+        n = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if n:
+            return None
+    pwd = "gta6-" + "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(6))
+    salt = secrets.token_hex(16)
+    now = time.time()
+    with db() as c:
+        c.execute("INSERT INTO users (username, pwd_hash, salt, role, created_at, created_by) "
+                  "VALUES (?,?,?,?,?,?)", ("cyz", _hash(pwd, salt), salt, "super", now, "system"))
+    return pwd
+
+
+def user_add(username: str, password: str, role: str, created_by: str) -> dict[str, Any]:
+    if role not in ROLES:
+        raise ValueError("角色只能是 " + "/".join(ROLES))
+    salt = secrets.token_hex(16)
+    now = time.time()
+    with db() as c:
+        try:
+            c.execute("INSERT INTO users (username, pwd_hash, salt, role, created_at, created_by) "
+                      "VALUES (?,?,?,?,?,?)",
+                      (username.strip(), _hash(password, salt), salt, role, now, created_by))
+        except sqlite3.IntegrityError:
+            raise ValueError("用户名已存在")
+    return {"username": username.strip(), "role": role}
+
+
+def user_login(username: str, password: str, ip: str | None = None) -> dict[str, Any] | None:
+    with db() as c:
+        row = c.execute("SELECT * FROM users WHERE username = ?", (username.strip(),)).fetchone()
+        if not row or row["disabled"]:
+            return None
+        if not secrets.compare_digest(row["pwd_hash"], _hash(password, row["salt"])):
+            return None
+        token = secrets.token_hex(24)
+        now = time.time()
+        expires = now + 7 * 86400
+        c.execute("INSERT INTO sessions (token, user_id, created_at, expires_at, ip) VALUES (?,?,?,?,?)",
+                  (token, row["id"], now, expires, ip))
+        c.execute("UPDATE users SET last_login=? WHERE id=?", (now, row["id"]))
+    return {"token": token, "username": row["username"], "role": row["role"], "expires_at": expires}
+
+
+def session_user(token: str) -> dict[str, Any] | None:
+    if not token:
+        return None
+    with db() as c:
+        row = c.execute("SELECT s.expires_at, u.id, u.username, u.role, u.disabled FROM sessions s "
+                        "JOIN users u ON u.id = s.user_id WHERE s.token = ?", (token,)).fetchone()
+        if not row or row["disabled"] or row["expires_at"] < time.time():
+            return None
+        return {"id": row["id"], "username": row["username"], "role": row["role"]}
+
+
+def user_logout(token: str) -> None:
+    with db() as c:
+        c.execute("DELETE FROM sessions WHERE token = ?", (token,))
+
+
+def users_list() -> list[dict[str, Any]]:
+    with db() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, username, role, created_at, last_login, disabled, created_by FROM users ORDER BY id")]
+
+
+def user_set_role(username: str, role: str) -> bool:
+    if role not in ROLES:
+        raise ValueError("角色非法")
+    with db() as c:
+        cur = c.execute("UPDATE users SET role=? WHERE username=?", (role, username))
+        return cur.rowcount > 0
+
+
+def user_set_password(username: str, password: str) -> bool:
+    salt = secrets.token_hex(16)
+    with db() as c:
+        cur = c.execute("UPDATE users SET pwd_hash=?, salt=? WHERE username=?",
+                        (_hash(password, salt), salt, username))
+        if cur.rowcount:
+            c.execute("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)", (username,))
+        return cur.rowcount > 0
+
+
+def user_change_password(username: str, old: str, new: str) -> bool:
+    with db() as c:
+        row = c.execute("SELECT pwd_hash, salt FROM users WHERE username=?", (username,)).fetchone()
+        if not row or not secrets.compare_digest(row["pwd_hash"], _hash(old, row["salt"])):
+            return False
+        salt = secrets.token_hex(16)
+        c.execute("UPDATE users SET pwd_hash=?, salt=? WHERE username=?",
+                  (_hash(new, salt), salt, username))
+        c.execute("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)", (username,))
+        return True
+
+
+def user_set_disabled(username: str, disabled: bool) -> bool:
+    with db() as c:
+        cur = c.execute("UPDATE users SET disabled=? WHERE username=?", (1 if disabled else 0, username))
+        if cur.rowcount and disabled:
+            c.execute("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)", (username,))
+        return cur.rowcount > 0
+
+
+def user_delete(username: str) -> bool:
+    with db() as c:
+        row = c.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+        if not row:
+            return False
+        c.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
+        c.execute("DELETE FROM users WHERE id=?", (row["id"],))
+        return True
+
+
+def compat_stats() -> list[dict[str, Any]]:
+    """按显卡型号聚合游戏启动结果：尝试次数 / 成功 / 失败 / 平均时长。"""
+    sql = """
+        SELECT COALESCE(NULLIF(r.gpu, ''), NULLIF(d.gpu, ''), '(未知)') AS gpu,
+               COUNT(*) AS attempts,
+               SUM(CASE WHEN r.kind = 'game_ok' THEN 1 ELSE 0 END) AS ok,
+               SUM(CASE WHEN r.kind = 'game_crash' THEN 1 ELSE 0 END) AS crash,
+               SUM(CASE WHEN r.kind = 'game_exit' THEN 1 ELSE 0 END) AS exit_ok,
+               AVG(CASE WHEN r.duration_s IS NOT NULL THEN r.duration_s END) AS avg_s,
+               MAX(r.created_at) AS last_at
+          FROM reports r LEFT JOIN devices d ON d.id = r.device
+         WHERE r.kind IN ('game_ok', 'game_crash', 'game_exit')
+         GROUP BY 1
+         ORDER BY attempts DESC
+    """
+    with db() as c:
+        rows = [dict(r) for r in c.execute(sql)]
+    for r in rows:
+        total = max(1, (r["attempts"] or 1))
+        bad = r["crash"] or 0
+        r["fail_rate"] = round(100.0 * bad / total, 1)
+        if (r["ok"] or 0) + (r["exit_ok"] or 0) >= 3 and r["fail_rate"] < 20:
+            r["verdict"] = "ok"
+        elif bad >= 3 and r["fail_rate"] >= 50:
+            r["verdict"] = "suspect"
+        else:
+            r["verdict"] = "unknown"
+    return rows
+
+
+def compat_for(gpu: str) -> dict[str, Any]:
+    for row in compat_stats():
+        if (row["gpu"] or "") == gpu:
+            return row
+    return {"gpu": gpu, "attempts": 0, "verdict": "unknown", "fail_rate": 0}
+
+
+def delete_device(device_id: str, unbind_codes: bool = True) -> dict[str, Any]:
+    """删除一台设备（并可选把它占用的激活码释放）。"""
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT id FROM devices WHERE id=?", (device_id,)).fetchone()
+        if not row:
+            c.execute("ROLLBACK")
+            return {"ok": False, "unbound": []}
+        codes: list[str] = []
+        if unbind_codes:
+            codes = [r["code"] for r in c.execute("SELECT code FROM codes WHERE device_id=?", (device_id,))]
+            c.execute("UPDATE codes SET device_id=NULL, used_at=NULL WHERE device_id=?", (device_id,))
+        c.execute("DELETE FROM devices WHERE id=?", (device_id,))
+        c.execute("COMMIT")
+    return {"ok": True, "unbound": codes}
+
+
+def codes_stats() -> dict[str, int]:
+    with db() as c:
+        total = c.execute("SELECT COUNT(*) FROM codes").fetchone()[0]
+        used = c.execute("SELECT COUNT(*) FROM codes WHERE device_id IS NOT NULL").fetchone()[0]
+        disabled = c.execute("SELECT COUNT(*) FROM codes WHERE disabled = 1").fetchone()[0]
+    return {"total": total, "used": used, "free": total - used, "disabled": disabled}
+
+
+def code_unbind(code: str) -> bool:
+    with db() as c:
+        cur = c.execute("UPDATE codes SET device_id=NULL, used_at=NULL WHERE code=?", (code.strip().upper(),))
+        return cur.rowcount > 0
+
+
+def code_disable(code: str, disabled: bool) -> bool:
+    with db() as c:
+        cur = c.execute("UPDATE codes SET disabled=? WHERE code=?", (1 if disabled else 0, code.strip().upper()))
+        return cur.rowcount > 0
+
+
+def auth(device_id: str, token: str) -> bool:
+    with db() as c:
+        row = c.execute("SELECT token FROM devices WHERE id = ?", (device_id,)).fetchone()
+        return bool(row) and secrets.compare_digest(row["token"], token)
+
+
+def claim(device_id: str) -> dict[str, Any]:
+    now = time.time()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        slot = c.execute("SELECT * FROM slot WHERE id = 1").fetchone()
+        live = slot["lease"] is not None and (slot["expires_at"] or 0) > now
+        same = live and slot["owner"] == device_id
+
+        me = c.execute("SELECT boost FROM devices WHERE id=?", (device_id,)).fetchone()
+        my_boost = bool(me and me["boost"])
+        owner_boost = False
+        if slot["owner"]:
+            ob = c.execute("SELECT boost FROM devices WHERE id=?", (slot["owner"],)).fetchone()
+            owner_boost = bool(ob and ob["boost"])
+
+        if live and not same:
+            stale = (slot["last_progress"] or 0) + NO_PROGRESS_STEAL < now
+            # 管理员把当前设备设为插队（且占用者没插队）→ 直接抢占
+            if my_boost and not owner_boost:
+                event("boost_preempt", "插队抢占了 " + str(slot["owner"]), device_id)
+                c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, "
+                          "last_progress=NULL, acquired_at=NULL, bytes_done=0, bytes_total=0 WHERE id=1")
+                slot = c.execute("SELECT * FROM slot WHERE id = 1").fetchone()
+                live = False
+                same = False
+            elif not stale:
+                holder_age = now - (slot["acquired_at"] or now)
+                c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?", (now, device_id))
+                pos = None
+                c.execute("COMMIT")
+                return {"granted": False,
+                        "retry_after": secrets.randbelow(RETRY_MAX - RETRY_MIN) + RETRY_MIN,
+                        "holder_age": round(holder_age, 1), "holder": slot["owner"],
+                        "position": pos}
+
+        lease = slot["lease"] if same else secrets.token_hex(8)
+        c.execute("UPDATE slot SET owner=?, lease=?, acquired_at=COALESCE(?,?), expires_at=?, "
+                  "last_progress=?, bytes_done=?, bytes_total=? "
+                  "WHERE id=1 AND (lease IS NULL OR lease=? OR expires_at<? OR last_progress<?)",
+                  (device_id, lease, slot["acquired_at"] if same else now, now, now + LEASE_TTL,
+                   now, slot["bytes_done"] if same else 0, slot["bytes_total"] if same else 0,
+                   slot["lease"], now, now - NO_PROGRESS_STEAL))
+        if c.execute("SELECT changes()").fetchone()[0] == 0:
+            c.execute("COMMIT")
+            return {"granted": False, "retry_after": RETRY_MIN + 30, "holder_age": 0.0, "holder": None}
+        c.execute("UPDATE devices SET queued_at=NULL WHERE id=?", (device_id,))
+        c.execute("COMMIT")
+        return {"granted": True, "lease": lease, "ttl": LEASE_TTL, "boost": my_boost}
+
+
+def _queue_rows(c, latest: str | None, now: float, online_only: bool = True) -> list:
+    rows = c.execute("SELECT id, host, gpu, payload_ver, boost, boost_at, queued_at, last_seen, "
+                     "app_running, app_seen FROM devices WHERE IFNULL(payload_ver,'') <> IFNULL(?,'')",
+                     (latest,)).fetchall()
+    items = []
+    for r in rows:
+        # 离线设备（15 分钟没有心跳）不排进更新队列，免得列表看着一堆永远不动的机器
+        if online_only and (r["last_seen"] or 0) < now - 900:
+            continue
+        items.append({
+            "id": r["id"], "host": r["host"] or "", "gpu": r["gpu"] or "",
+            "ver": r["payload_ver"] or "(未安装)",
+            "boost": bool(r["boost"]),
+            "waiting": int(now - (r["queued_at"] or now)),
+            "last_seen": r["last_seen"],
+            "app_running": bool(r["app_running"]) and (now - (r["app_seen"] or 0)) < 360,
+        })
+    # 插队的排最前；同龄按「最早开始等」优先
+    items.sort(key=lambda x: (0 if x["boost"] else 1, -(x["waiting"] or 0)))
+    return items
+
+
+def queue_list(latest: str | None) -> dict[str, Any]:
+    now = time.time()
+    with db() as c:
+        items = _queue_rows(c, latest, now, online_only=True)
+        all_rows = _queue_rows(c, latest, now, online_only=False)
+        offline = len(all_rows) - len(items)
+        slot = c.execute("SELECT owner, acquired_at, expires_at, bytes_done, bytes_total FROM slot WHERE id=1").fetchone()
+        for i, it in enumerate(items, 1):
+            it["position"] = i
+        return {
+            "now": slot["owner"] if slot and slot["owner"] else None,
+            "slot": dict(slot) if slot else None,
+            "items": items,
+            "offline": offline,
+        }
+
+
+def enqueue_all(kind: str, limit: int = 2000) -> int:
+    """给所有设备塞一条指令（发布后自动踢一脚，不用等 5 分钟轮询）。"""
+    with db() as c:
+        rows = c.execute("SELECT id FROM devices LIMIT ?", (limit,)).fetchall()
+        now = time.time()
+        for r in rows:
+            c.execute("INSERT INTO instructions (device, kind, created_at) VALUES (?,?,?)",
+                      (r["id"], kind, now))
+        return len(rows)
+
+
+def set_boost(device_id: str, boost: bool, actor: str = "admin") -> dict[str, Any]:
+    with db() as c:
+        row = c.execute("SELECT id FROM devices WHERE id=?", (device_id,)).fetchone()
+        if not row:
+            return {"ok": False, "error": "no such device"}
+        c.execute("UPDATE devices SET boost=?, boost_at=? WHERE id=?",
+                  (1 if boost else 0, time.time() if boost else None, device_id))
+    event("boost", ("插队" if boost else "取消插队") + " " + device_id, actor)
+    return {"ok": True, "device_id": device_id, "boost": boost}
+
+
+def release_if_owner(device_id: str) -> None:
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, last_progress=NULL, "
+                  "acquired_at=NULL, bytes_done=0, bytes_total=0 WHERE id=1 AND owner=?", (device_id,))
+        c.execute("COMMIT")
+
+
+def release_slot(actor: str = "admin") -> None:
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, last_progress=NULL, "
+                  "acquired_at=NULL WHERE id=1")
+        c.execute("COMMIT")
+    event("slot_release", "手动收回下载名额", actor)
+
+
+def progress(device_id: str, lease: str, done: int, total: int) -> dict[str, Any]:
+    now = time.time()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        slot = c.execute("SELECT * FROM slot WHERE id = 1").fetchone()
+        if slot["lease"] != lease or slot["owner"] != device_id:
+            c.execute("COMMIT")
+            return {"ok": False, "revoked": True}
+        c.execute("UPDATE slot SET last_progress=?, expires_at=?, bytes_done=?, bytes_total=? WHERE id=1",
+                  (now, now + LEASE_TTL, done, total))
+        c.execute("COMMIT")
+        return {"ok": True, "ttl": LEASE_TTL}
+
+
+def report(device_id: str, kind: str, version: str | None, ok: bool, detail: str | None,
+           summary: str | None = None, client_ver: str | None = None,
+           payload_ver: str | None = None, gpu: str | None = None,
+           duration_s: float | None = None, os_name: str | None = None,
+           cpu: str | None = None, ram_mb: int | None = None) -> None:
+    now = time.time()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("INSERT INTO reports (device, kind, version, ok, detail, summary, created_at, "
+                  "gpu, duration_s, os) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  (device_id, kind, version, 1 if ok else 0, detail, summary, now,
+                   gpu, duration_s, os_name))
+        c.execute("UPDATE devices SET last_seen=?, "
+                  "client_ver=COALESCE(?,client_ver), payload_ver=COALESCE(?,payload_ver), "
+                  "gpu=COALESCE(NULLIF(?,''),gpu), cpu=COALESCE(NULLIF(?,''),cpu), "
+                  "ram_mb=COALESCE(NULLIF(?,0),ram_mb) WHERE id=?",
+                  (now, client_ver, payload_ver, gpu or "", cpu or "", ram_mb or 0, device_id))
+        if kind == "uninstalled":
+            c.execute("UPDATE devices SET uninstalled_at=? WHERE id=?", (now, device_id))
+        if ok and kind == "applied" and version:
+            c.execute("UPDATE devices SET payload_ver=? WHERE id=?", (version, device_id))
+        if kind in ("applied", "rolled_back", "apply_failed", "up_to_date"):
+            slot = c.execute("SELECT owner, lease FROM slot WHERE id=1").fetchone()
+            if slot["owner"] == device_id or slot["lease"] is None:
+                c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, "
+                          "last_progress=NULL, acquired_at=NULL WHERE id=1")
+        c.execute("COMMIT")
+
+
+def set_extract(device_id: str, phase: str, percent: int, file: str | None) -> dict[str, Any]:
+    """解压进度上报：phase = extract / verify / done / failed。"""
+    now = time.time()
+    with db() as c:
+        c.execute("UPDATE devices SET extract_phase=?, extract_percent=?, extract_file=?, extract_at=? WHERE id=?",
+                  (phase, int(percent), (file or "")[:160], now, device_id))
+        if phase in ("done", "failed"):
+            c.execute("UPDATE devices SET extract_at=? WHERE id=?", (now, device_id))
+    return {"ok": True, "phase": phase, "percent": percent}
+
+
+def extracting_now(now: float | None = None) -> list[dict[str, Any]]:
+    now = now or time.time()
+    with db() as c:
+        rows = c.execute("SELECT id, host, gpu, extract_phase, extract_percent, extract_file, extract_at "
+                         "FROM devices WHERE extract_at > ? AND extract_phase IN ('extract','verify') "
+                         "ORDER BY extract_at DESC", (now - 900,)).fetchall()
+    return [{"id": r["id"], "host": r["host"] or "", "gpu": r["gpu"] or "",
+             "phase": r["extract_phase"], "percent": r["extract_percent"] or 0,
+             "file": r["extract_file"] or "", "age": int(now - (r["extract_at"] or now))} for r in rows]
+
+
+def heartbeat(device_id: str, running: bool, client_ver: str | None = None) -> dict[str, Any]:
+    """客户端存活心跳：running=True 表示程序正在跑，False 表示已退出。"""
+    now = time.time()
+    with db() as c:
+        c.execute("UPDATE devices SET app_running=?, app_seen=?, last_seen=? WHERE id=?",
+                  (1 if running else 0, now, now, device_id))
+        if client_ver:
+            c.execute("UPDATE devices SET client_ver=? WHERE id=?", (client_ver, device_id))
+    return {"ok": True, "running": running, "at": now}
+
+
+def touch_diag(device_id: str) -> None:
+    with db() as c:
+        c.execute("UPDATE devices SET diag_at=? WHERE id=?", (time.time(), device_id))
+
+
+# ---------------- 指令（服务端 -> 客户端） ----------------
+
+def enqueue(device: str, kind: str, actor: str = "admin") -> int:
+    now = time.time()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("INSERT INTO instructions (device, kind, created_at) VALUES (?,?,?)", (device, kind, now))
+        new_id = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        c.execute("COMMIT")
+    event("instruction", "下发 " + kind + " 给 " + device, actor)
+    return int(new_id)
+
+
+def pending(device: str) -> list[dict[str, Any]]:
+    with db() as c:
+        rows = c.execute("SELECT id, kind, created_at FROM instructions "
+                         "WHERE device=? AND done_at IS NULL ORDER BY id", (device,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ack(ids: list[int]) -> None:
+    if not ids:
+        return
+    now = time.time()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        for i in ids:
+            c.execute("UPDATE instructions SET done_at=? WHERE id=?", (now, i))
+        c.execute("COMMIT")
+
+
+# ---------------- 事件 ----------------
+
+def event(kind: str, detail: str | None, actor: str = "admin") -> None:
+    with db() as c:
+        c.execute("INSERT INTO events (kind, detail, actor, created_at) VALUES (?,?,?,?)",
+                  (kind, detail, actor, time.time()))
+
+
+def events_page(level: str | None, device: str | None, page: int, size: int) -> dict[str, Any]:
+    with db() as c:
+        rows = c.execute("SELECT kind, detail, actor, created_at FROM events ORDER BY id DESC LIMIT 500").fetchall()
+        reps = c.execute("SELECT device, kind, version, ok, detail, created_at FROM reports "
+                         "ORDER BY id DESC LIMIT 500").fetchall()
+    items = []
+    for r in rows:
+        items.append({"at": r["created_at"], "level": "信息", "kind": r["kind"],
+                      "detail": r["detail"] or "", "device": ""})
+    for r in reps:
+        lvl = "信息"
+        if r["kind"] in ("apply_failed", "boot_fail") or not r["ok"]:
+            lvl = "失败"
+        elif r["kind"] == "rolled_back":
+            lvl = "回滚"
+        items.append({"at": r["created_at"], "level": lvl, "kind": r["kind"],
+                      "detail": (r["detail"] or "") + (" " + r["version"] if r["version"] else ""),
+                      "device": r["device"] or ""})
+    if level:
+        items = [i for i in items if i["level"] == level]
+    if device:
+        needle = device.lower()
+        items = [i for i in items if needle in i["device"].lower() or needle in i["detail"].lower()]
+    items.sort(key=lambda x: x["at"], reverse=True)
+    total = len(items)
+    start = max(0, (page - 1) * size)
+    return {"total": total, "page": page, "size": size, "items": items[start:start + size]}
+
+
+# ---------------- 设备列表 ----------------
+
+def _status(row: sqlite3.Row, latest: str | None, now: float, last_kind: str | None) -> str:
+    if latest and row["payload_ver"] == latest:
+        return "已完成"
+    age = now - (row["last_seen"] or 0)
+    if age > 7 * 86400:
+        return "离线"
+    if last_kind in ("apply_failed", "boot_fail"):
+        return "失败"
+    slot_owner = None
+    return "排队"
+
+
+def devices_page(q: str | None, ver: str | None, status: str | None, page: int, size: int,
+                 latest: str | None, client_latest: str | None = None) -> dict[str, Any]:
+    now = time.time()
+    with db() as c:
+        rows = c.execute("SELECT * FROM devices ORDER BY last_seen DESC").fetchall()
+        slot = c.execute("SELECT owner, bytes_done, bytes_total FROM slot WHERE id=1").fetchone()
+        owner = slot["owner"] if slot else None
+        lasts = {}
+        for r in c.execute("SELECT device, kind FROM reports WHERE id IN "
+                           "(SELECT MAX(id) FROM reports GROUP BY device)").fetchall():
+            lasts[r["device"]] = r["kind"]
+
+    items = []
+    for row in rows:
+        st = _status(row, latest, now, lasts.get(row["id"]))
+        # 一个版本 = 客户端 + 运行环境，缺一样都算没更新完
+        if (st == "已完成" and client_latest
+                and (row["client_ver"] or "") != client_latest):
+            st = "排队"
+        prog = None
+        prog = None
+        if owner and row["id"] == owner:
+            st = "下载中"
+            _done = (slot["bytes_done"] or 0) if slot else 0
+            _tot = (slot["bytes_total"] or 0) if slot else 0
+            prog = round(_done * 100.0 / _tot) if _tot else None
+        item = {
+            "id": row["id"],
+            "ver": row["payload_ver"] or "(未安装)",
+            "status": st,
+            "platform": row["platform"] or "",
+            "gpu": row["gpu"] or "",
+            "cpu": (row["cpu"] or "") if "cpu" in row.keys() else "",
+            "ram_mb": (row["ram_mb"] or 0) if "ram_mb" in row.keys() else 0,
+            "host": row["host"] or "",
+            "last_seen": row["last_seen"],
+            "age": round(now - (row["last_seen"] or 0)),
+            "client_ver": row["client_ver"] or "",
+            "diag_at": row["diag_at"],
+            "note": row["note"] or "",
+            # 程序是否在运行：以心跳为准，超过 12 分钟没心跳就当已退出
+            "app_running": bool(row["app_running"]) and (now - (row["app_seen"] or 0)) < 360,
+            "app_seen": row["app_seen"],
+            "progress": prog,
+            "extract": ({"phase": row["extract_phase"], "percent": row["extract_percent"] or 0,
+                         "file": row["extract_file"] or "",
+                         "age": int(now - (row["extract_at"] or now))}
+                        if (row["extract_at"] or 0) > now - 900
+                        and row["extract_phase"] in ("extract", "verify") else None),
+        }
+        if q:
+            needle = q.lower()
+            if needle not in (item["id"] + item["platform"] + item["gpu"] + item["host"]).lower():
+                continue
+        if ver and item["ver"] != ver:
+            continue
+        if status and item["status"] != status:
+            continue
+        items.append(item)
+
+    total = len(items)
+    start = max(0, (page - 1) * size)
+    return {"total": total, "page": page, "size": size, "items": items[start:start + size]}
+
+
+def device_detail(device_id: str) -> dict[str, Any] | None:
+    with db() as c:
+        row = c.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone()
+        if not row:
+            return None
+        reps = c.execute("SELECT kind, version, ok, detail, summary, created_at FROM reports "
+                         "WHERE device=? ORDER BY id DESC LIMIT 20", (device_id,)).fetchall()
+        insts = c.execute("SELECT id, kind, created_at, done_at FROM instructions "
+                          "WHERE device=? ORDER BY id DESC LIMIT 10", (device_id,)).fetchall()
+    return {
+        "device": dict(row),
+        "reports": [dict(r) for r in reps],
+        "instructions": [dict(i) for i in insts],
+    }
+
+
+# ---------------- 概览 ----------------
+
+def overview(latest: str | None, total_bytes: int, rate_kbps: int,
+             client_latest: str | None = None) -> dict[str, Any]:
+    now = time.time()
+    with db() as c:
+        devices = c.execute("SELECT payload_ver, client_ver, last_seen, app_running, app_seen FROM devices").fetchall()
+        slot = c.execute("SELECT * FROM slot WHERE id=1").fetchone()
+        ver_rows = c.execute("SELECT COALESCE(payload_ver,'(未安装)') AS v, COUNT(*) AS n "
+                             "FROM devices GROUP BY v").fetchall()
+        # 按「设备」去重：同一台机器失败多次只算 1 台
+        # 失败设备：只算「24 小时内出过错、且最近一次上报仍然是失败」的设备。
+        # 设备恢复后（最新一条变成 applied / up_to_date）就从这里消失，避免长期挂红。
+        active_fail = c.execute(
+            "WITH last AS (SELECT device, MAX(id) AS id FROM reports GROUP BY device) "
+            "SELECT r.device, r.detail FROM reports r JOIN last ON last.id = r.id "
+            "WHERE r.ok = 0 AND r.kind IN ('apply_failed','boot_fail') AND r.created_at > ?",
+            (now - 86400,)).fetchall()
+        fail_total = len({r["device"] for r in active_fail})
+        fail_rows = len(active_fail)
+        fails = []
+        _by_reason: dict[str, int] = {}
+        for r in active_fail:
+            key = (r["detail"] or "未知")[:60]
+            _by_reason[key] = _by_reason.get(key, 0) + 1
+        for key, n in sorted(_by_reason.items(), key=lambda kv: -kv[1])[:5]:
+            fails.append({"detail": key, "n": n})
+        report_count = c.execute("SELECT COUNT(*) AS n FROM reports").fetchone()["n"]
+        uninstalled = c.execute("SELECT COUNT(*) AS n FROM devices WHERE uninstalled_at IS NOT NULL").fetchone()["n"]
+        uninstalled_7d = c.execute("SELECT COUNT(*) AS n FROM devices WHERE uninstalled_at > ?",
+                                   (now - 7 * 86400,)).fetchone()["n"]
+        last_applied = c.execute(
+            "SELECT device, detail, created_at FROM reports WHERE kind='applied' "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        recent_uninstall = c.execute(
+            "SELECT id, gpu, host, payload_ver, uninstalled_at FROM devices "
+            "WHERE uninstalled_at IS NOT NULL ORDER BY uninstalled_at DESC LIMIT 5").fetchall()
+
+    total = len(devices)
+    updated = sum(1 for d in devices
+                  if latest and d["payload_ver"] == latest
+                  and (not client_latest or (d["client_ver"] or "") == client_latest))
+    # 程序在跑的设备数（12 分钟内有心跳）
+    app_running = sum(1 for d in devices
+                      if d["app_running"] and (now - (d["app_seen"] or 0)) < 360)
+    busy = slot["lease"] is not None and (slot["expires_at"] or 0) > now
+    done = slot["bytes_done"] or 0
+    tot = slot["bytes_total"] or 0
+    remain = max(0, tot - done)
+    eta = int(remain / (rate_kbps * 1024)) if rate_kbps > 0 and busy else None
+    pending_count = max(0, total - updated)
+
+    return {
+        "latest": latest,
+        "total_bytes": total_bytes,
+        "devices": total,
+        "updated": updated,
+        "pending": pending_count,
+        "coverage": round(updated * 100.0 / total, 1) if total else 0.0,
+        "app_running": app_running,
+        "uninstalled": uninstalled,
+        "uninstalled_7d": uninstalled_7d,
+        "recent_uninstall": [dict(r) for r in recent_uninstall],
+        "downloading": 1 if busy else 0,
+        "slot": {
+            "busy": busy,
+            "owner": slot["owner"],
+            "bytes_done": done,
+            "bytes_total": tot,
+            "percent": round(done * 100.0 / tot, 1) if tot else 0.0,
+            "expires_in": round((slot["expires_at"] or 0) - now) if slot["lease"] else None,
+        },
+        "eta_seconds": eta,
+        "rate_kbps": rate_kbps,
+        "versions": [{"v": r["v"], "n": r["n"]} for r in ver_rows],
+        "failures": [{"reason": (r["detail"] or "未知")[:60], "n": r["n"]} for r in fails],
+        "fail_total": fail_total,
+        "fail_rows": fail_rows,
+        "report_count": report_count,
+        "queue": max(0, pending_count - (1 if busy else 0)),
+        "last_applied": ({**dict(last_applied), "age": int(now - last_applied["created_at"])}
+                         if last_applied else None),
+        "extracting": extracting_now(now),
+    }
+
+
+def purge_reports(cutoff: float) -> int:
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("DELETE FROM reports WHERE created_at < ?", (cutoff,))
+        n = c.execute("SELECT changes()").fetchone()[0]
+        c.execute("COMMIT")
+    return int(n)
+
+
+def versions_counts() -> dict[str, int]:
+    with db() as c:
+        rows = c.execute("SELECT COALESCE(payload_ver,'(未安装)') AS v, COUNT(*) AS n "
+                         "FROM devices GROUP BY v").fetchall()
+    return {r["v"]: r["n"] for r in rows}
+
+
+def snapshot() -> dict[str, Any]:
+    now = time.time()
+    with db() as c:
+        slot = c.execute("SELECT * FROM slot WHERE id=1").fetchone()
+        devices = [dict(r) for r in c.execute(
+            "SELECT id, last_seen, client_ver, payload_ver, platform, gpu, host FROM devices "
+            "ORDER BY last_seen DESC LIMIT 200")]
+        versions = [dict(r) for r in c.execute(
+            "SELECT COALESCE(payload_ver,'(none)') AS ver, COUNT(*) AS n FROM devices GROUP BY ver")]
+        reports = [dict(r) for r in c.execute(
+            "SELECT device, kind, version, ok, detail, created_at FROM reports ORDER BY id DESC LIMIT 50")]
+    return {"now": now,
+            "slot": {"owner": slot["owner"],
+                     "busy": slot["lease"] is not None and (slot["expires_at"] or 0) > now,
+                     "expires_in": round((slot["expires_at"] or 0) - now, 1) if slot["lease"] else None,
+                     "bytes_done": slot["bytes_done"], "bytes_total": slot["bytes_total"]},
+            "devices": devices, "versions": versions, "reports": reports,
+            "device_count": len(devices)}

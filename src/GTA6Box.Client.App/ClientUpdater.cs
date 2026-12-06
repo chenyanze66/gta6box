@@ -1,0 +1,126 @@
+using System.Diagnostics;
+using GTA6Box.Client.Core;
+using GTA6Box.Core;
+
+namespace GTA6Box.Client.App;
+
+/// <summary>客户端自身更新：从 manifest.client 判断版本，下载校验后自替换重启。</summary>
+public static class ClientUpdater
+{
+    public static async Task<string?> CheckAsync(string root, string server, Action<string> log,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            // 客户端 67 MB，服务器上行只有 ~300 KB/s，60 秒根本下不完
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+            var json = await http.GetStringAsync(server.TrimEnd('/') + "/api/latest", ct).ConfigureAwait(false);
+            var manifest = Manifest.Parse(json);
+            var info = manifest.Client;
+            if (info is null || string.IsNullOrWhiteSpace(info.Url)) return null;
+
+            var current = UpdateClient.ClientVersion;
+            if (Compare(info.Version, current) <= 0) return null;
+
+            log("发现客户端新版本 " + info.Version + "（当前 " + current + "）");
+            var dir = Path.Combine(root, "data", "update");
+            Directory.CreateDirectory(dir);
+            var part = Path.Combine(dir, "GTA6Box.new.exe.part");
+            var tmp = Path.Combine(dir, "GTA6Box.new.exe");
+            if (File.Exists(tmp)) File.Delete(tmp);
+
+            var ident = DeviceIdentity.Load(Path.Combine(root, "data", "device.json"));
+            Exception? lastError = null;
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                try
+                {
+                    var have = File.Exists(part) ? new FileInfo(part).Length : 0;
+                    using var req = new HttpRequestMessage(HttpMethod.Get, info.Url);
+                    if (ident is not null)
+                    {
+                        req.Headers.TryAddWithoutValidation("X-Device-Id", ident.DeviceId);
+                        req.Headers.TryAddWithoutValidation("X-Device-Token", ident.Token);
+                    }
+                    if (have > 0) req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(have, null);
+
+                    using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
+                        .ConfigureAwait(false);
+                    if (have > 0 && resp.StatusCode != System.Net.HttpStatusCode.PartialContent)
+                    {
+                        // 服务器不支持续传，从头来
+                        if (File.Exists(part)) File.Delete(part);
+                        have = 0;
+                    }
+                    resp.EnsureSuccessStatusCode();
+                    await using var fs = new FileStream(part, have > 0 ? FileMode.Append : FileMode.Create,
+                        FileAccess.Write, FileShare.None, 81920, true);
+                    await resp.Content.CopyToAsync(fs, ct).ConfigureAwait(false);
+                    lastError = null;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    log("客户端下载中断（第 " + attempt + " 次）：" + ex.Message + "，续传重试");
+                    await Task.Delay(2000, ct).ConfigureAwait(false);
+                }
+            }
+            if (lastError is not null || !File.Exists(part))
+                return "客户端更新失败: " + (lastError?.Message ?? "下载未完成");
+            if (File.Exists(tmp)) File.Delete(tmp);
+            File.Move(part, tmp);
+
+            var len = new FileInfo(tmp).Length;
+            if (info.Size > 0 && len != info.Size)
+            {
+                File.Delete(tmp);
+                return "客户端下载大小不符（期望 " + info.Size + "，实际 " + len + "）";
+            }
+            var hash = await FileHasher.Sha256Async(tmp, ct).ConfigureAwait(false);
+            if (!string.Equals(hash, info.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                File.Delete(tmp);
+                return "客户端校验失败";
+            }
+
+            log("客户端下载完成，准备替换并重启");
+            Apply(root, tmp, log);
+            return "applied";
+        }
+        catch (Exception ex)
+        {
+            return "客户端更新失败: " + ex.Message;
+        }
+    }
+
+    /// <summary>等自己退出后替换 exe 再拉起来（Windows 不能覆盖正在运行的 exe）。</summary>
+    private static void Apply(string root, string newExe, Action<string> log)
+    {
+        var oldExe = Environment.ProcessPath ?? Path.Combine(root, "GTA6Box.exe");
+        var psi = new ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            Arguments = "/c ping 127.0.0.1 -n 3 >nul & move /y \"" + newExe + "\" \"" + oldExe
+                        + "\" & start \"\" \"" + oldExe + "\" --tray --root \"" + root + "\"",
+        };
+        Process.Start(psi);
+        log("客户端更新：已安排替换，程序即将重启");
+        Application.Exit();
+    }
+
+    private static int Compare(string a, string b)
+    {
+        static int[] Parts(string v) => v.Split('.')
+            .Select(x => int.TryParse(x, out var n) ? n : 0)
+            .Concat(new[] { 0, 0, 0, 0 }).Take(4).ToArray();
+        var pa = Parts(a);
+        var pb = Parts(b);
+        for (var i = 0; i < 4; i++)
+        {
+            if (pa[i] != pb[i]) return pa[i].CompareTo(pb[i]);
+        }
+        return 0;
+    }
+}

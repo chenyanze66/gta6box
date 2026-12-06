@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AssemblyName>gta6box-shell</AssemblyName>
+    <RootNamespace>GTA6Box.Client.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- 版本号用构建时间戳，精确到分钟：YYYY.MM.DD.HHmm -->
+    <BuildStamp>$([System.DateTime]::Now.ToString("yyyy.MM.dd.HHmm"))</BuildStamp>
+    <InformationalVersion>$(BuildStamp)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GTA6Box.Client.Core\GTA6Box.Client.Core.csproj" />
+    <!-- 面板背景图（品牌画面），编进 exe 里，不额外落文件 -->
+    <EmbeddedResource Include="Assets\panel-bg.jpg" LogicalName="GTA6Box.Panel.bg.jpg" />
+    <EmbeddedResource Include="Assets\app.ico" LogicalName="GTA6Box.App.ico" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>使用教程 — GTA6Box</title>
+  <link rel="icon" href="/gta6box/files/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/gta6box/files/favicon-32.png">
+  <link rel="apple-touch-icon" href="/gta6box/files/apple-touch-icon.png">
+  <meta name="theme-color" content="#0E1116">
+<meta name="description" content="GTA6Box 完整使用教程：下载器、激活码、下载运行环境、游戏本体、启动游戏、更新与卸载，写给小白的每一步。">
+<style>
+:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--brand:#2563eb;--brand2:#1d4ed8;--bg:#f8fafc;--card:#fff}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.75 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+header{position:sticky;top:0;z-index:20;background:rgba(248,250,252,.9);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header .inner{display:flex;align-items:center;gap:16px;height:60px}
+.logo{font-weight:700;font-size:17px}
+.logo span{color:var(--brand)}
+header nav{margin-left:auto;display:flex;gap:18px;font-size:14px}
+header nav a{color:var(--muted)}
+.hero{padding:44px 0 22px;background:linear-gradient(180deg,#eef4ff,#f8fafc)}
+.hero h1{margin:0 0 10px;font-size:32px;letter-spacing:-.4px}
+.hero p{margin:0;color:#475569;font-size:16px}
+.tag{display:inline-block;font-size:12px;padding:3px 10px;border-radius:999px;background:#dbeafe;color:#1d4ed8;margin-bottom:12px}
+.layout{display:grid;grid-template-columns:220px 1fr;gap:36px;padding:32px 0 60px}
+.toc{position:sticky;top:80px;align-self:start;font-size:14px}
+.toc h4{margin:0 0 10px;font-size:12px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
+.toc ol{margin:0;padding-left:18px;color:var(--muted)}
+.toc li{margin:5px 0}
+.toc a{color:#475569}
+.toc a:hover{color:var(--brand)}
+.backbar{display:inline-block;margin:0 0 14px;font-size:14.5px;font-weight:600;color:#fff;background:#2563eb;
+  padding:8px 16px;border-radius:8px}
+.backbar:hover{background:#1d4ed8;text-decoration:none;color:#fff}
+main h2{font-size:22px;margin:36px 0 10px;padding-bottom:6px;border-bottom:2px solid #dbeafe;scroll-margin-top:80px}
+main h2:first-child{margin-top:0}
+main h3{font-size:16px;margin:18px 0 6px}
+p{margin:8px 0}
+.step{display:flex;gap:12px;margin:12px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.num{flex:0 0 26px;height:26px;border-radius:50%;background:var(--brand);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px}
+.step .b{flex:1}
+.step .b p{margin:2px 0}
+.note{background:#eff6ff;border-left:4px solid var(--brand);padding:10px 14px;border-radius:8px;margin:12px 0}
+.warn{background:#fff7ed;border-left:4px solid #ea580c;padding:10px 14px;border-radius:8px;margin:12px 0}
+.ok{background:#f0fdf4;border-left:4px solid #16a34a;padding:10px 14px;border-radius:8px;margin:12px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:15px;background:#fff}
+th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
+th{background:#f8fafc;width:30%;font-weight:600}
+img.shot{max-width:100%;display:block;margin:12px auto;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 2px 8px rgba(15,23,42,.06)}
+img.narrow{max-width:320px}
+kbd{background:#f1f5f9;border:1px solid #cbd5e1;border-radius:4px;padding:0 5px;font-family:Consolas,monospace;font-size:14px}
+.flow{background:#fff;border:1px dashed #cbd5e1;border-radius:10px;padding:12px 14px;font-size:14.5px;margin:12px 0}
+ul,ol{margin:8px 0 8px 20px;padding:0}
+li{margin:3px 0}
+.cta{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0 0}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--brand);color:#fff;border-radius:10px;padding:11px 20px;font-weight:600;font-size:15px}
+.btn:hover{background:var(--brand2);text-decoration:none}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.btn.small{padding:7px 14px;font-size:14px;border-radius:8px;font-weight:600}
+.btn.small:hover{text-decoration:none}
+header nav{align-items:center}
+footer{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--muted);font-size:13px}
+@media(max-width:860px){.layout{grid-template-columns:1fr}.toc{position:static;order:-1;border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff}}
+/* guide-v2：和官网同一套暖中性色板 */
+:root{--ink:#1f1b16;--muted:#6f665a;--line:rgba(31,27,22,.12);
+  --brand:#c2410c;--brand2:#9a3412;--bg:#f7f5f1;--card:#fffefb}
+body{background:var(--bg);color:var(--ink);
+  font:16px/1.75 "Noto Sans SC","Microsoft YaHei",-apple-system,"Segoe UI",sans-serif}
+header{background:rgba(247,245,241,.92)}
+a{color:var(--brand)}
+.toc h4{text-transform:none;letter-spacing:.02em;font-size:13px;font-weight:600;color:var(--ink)}
+.step{background:var(--card);border-color:var(--line);border-radius:12px}
+.num{background:var(--ink);border-radius:8px;height:24px;flex:0 0 24px;font-size:13px}
+.note{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--brand);
+  border-radius:10px;color:var(--ink-2,#4a443c)}
+.btn{background:var(--ink);border-radius:10px;font-weight:600}
+.btn:hover{background:#332c23}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.ghost:hover{background:#efece6}
+table{border-radius:12px;overflow:hidden}
+th,td{border-color:var(--line)}
+th{background:#f3efe9;color:#4a443c;font-weight:600}
+h2{letter-spacing:-.01em}
+footer{border-top:1px solid var(--line)}
+/* guide-v3：去掉残留的蓝色块 */
+.hero{background:none;padding:40px 0 8px}
+.tag{background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12.5px}
+.backbar{background:var(--ink);color:#fff;border-radius:10px;padding:10px 16px;font-size:14px}
+.backbar:hover{background:#332c23;color:#fff}
+.toc{border-right:0}
+td:first-child{background:#f3efe9}
+/* guide-v4：收掉过重的按钮与彩色表格头 */
+.backbar{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:600;padding:9px 14px;border-radius:10px}
+.backbar:hover{background:#efece6;color:var(--ink)}
+th{background:#f3efe9 !important;color:#4a443c !important}
+h2{border-bottom:1px solid var(--line) !important;padding-bottom:10px}
+.toc a{color:var(--ink-2,#4a443c)}
+.toc a:hover{color:var(--brand)}
+</style>
+</head>
+<body>
+<header><div class="wrap inner">
+  <div class="logo">GTA6<span>Box</span></div>
+  <nav>
+    <a href="/gta6box/#features">功能</a>
+    <a href="/gta6box/#faq">常见问题</a>
+    <a href="guide.html">使用教程</a>
+    <a class="btn small" href="/gta6box/">← 返回首页</a>
+  </nav>
+</div></header>
+
+<div class="hero"><div class="wrap">
+  <span class="tag">一步一步照着做就行</span>
+  <h1>使用教程</h1>
+  <p>从下载到进游戏，每一步点哪里、会看到什么，都写在下面。</p>
+</div></div>
+
+<div class="wrap layout">
+  <aside class="toc">
+    <h4>目录</h4>
+    <ol>
+      <li><a href="#before">开始之前，先知道这三样</a></li>
+      <li><a href="#install">安装启动器</a></li>
+      <li><a href="#activate">输入激活码</a></li>
+      <li><a href="#download">等它下完运行环境</a></li>
+      <li><a href="#panel">面板上都是什么</a></li>
+      <li><a href="#game">准备游戏本体</a></li>
+      <li><a href="#play">开始游戏</a></li>
+      <li><a href="#sens">调鼠标灵敏度</a></li>
+      <li><a href="#update">更新</a></li>
+      <li><a href="#move">换电脑 / 重装</a></li>
+      <li><a href="#uninstall">卸载</a></li>
+      <li><a href="#faq">常见问题</a></li>
+      <li><a href="#help">怎么反馈</a></li>
+    </ol>
+  </aside>
+
+  <main>
+    <a class="backbar" href="/gta6box/">← 返回首页（下载 / 常见问题）</a>
+    <div class="flow">整个流程：<b>下载启动器 → 双击 → 输入激活码 → 等运行环境下完 → 准备游戏本体 → 启动游戏</b></div>
+
+    <h2 id="before">一、开始之前，先知道这三样</h2>
+    <table>
+      <tr><th>① 启动器</th><td>一个约 68 MB 的 <b>GTA6Box.exe</b>，从官网或群公告拿。它不能玩游戏，只管三件事：验证激活码、下载运行环境、以后自动更新。</td></tr>
+      <tr><th>② 激活码</th><td>长这样 <b>GTA6-XXXX-XXXX-XXXX</b>，管理员发给你。<b>一个码只能绑一台电脑</b>，绑上之后别人用不了。</td></tr>
+      <tr><th>③ 游戏本体</th><td>几十 GB 的游戏文件，<b>启动器里没有</b>，得自己从群公告或网盘下。没有它，装好也点不了「启动游戏」。</td></tr>
+    </table>
+    <div class="note">三样缺一样都不行：没有启动器装不上，没有激活码进不去，没有游戏本体点不了启动。</div>
+
+    <h2 id="install">二、安装启动器</h2>
+    <div class="step"><div class="num">1</div><div class="b"><h3>下载</h3><p>从官网或网盘下 <b>GTA6Box.exe</b>（约 68 MB），放哪都行，一般丢在「下载」文件夹里。</p></div></div>
+    <div class="step"><div class="num">2</div><div class="b"><h3>双击它</h3>
+      <p>如果弹出蓝色窗口「Windows 已保护你的电脑」：点 <b>更多信息</b>，再点 <b>仍要运行</b>。</p>
+      <div class="warn">这是因为软件没买代码签名证书，Windows 对这类程序都会拦一下，不是病毒。点过一次以后就不再弹了。</div>
+    </div></div>
+    <div class="step"><div class="num">3</div><div class="b"><h3>等它自己装好（几十秒）</h3>
+      <p>会自动装到 <kbd>D:\GTA6Box</kbd>、建桌面图标、设成开机后台启动。这几十秒别去点它。</p>
+    </div></div>
+
+    <h2 id="activate">三、输入激活码（只输一次）</h2>
+    <p>装完会弹出这个窗口，别的什么都没有：</p>
+    <img class="shot narrow" src="/gta6box/files/act.png" alt="激活窗口">
+    <div class="step"><div class="num">1</div><div class="b"><p>把激活码填进去。大小写都行，中间的 <kbd>-</kbd> 要留着。</p></div></div>
+    <div class="step"><div class="num">2</div><div class="b"><p>点 <b>激活</b>。</p></div></div>
+    <div class="step"><div class="num">3</div><div class="b"><p>成功以后窗口自己关掉，接着往下走。以后开机、重装启动器都不会再问你。</p></div></div>
+    <div class="warn">
+      <b>提示「已被其他机器使用」</b>：这个码绑在别的电脑上了，找管理员解绑，或者要个新码。<br>
+      <b>提示「激活码不存在」</b>：先看看有没有输错，特别是 <kbd>-</kbd> 和容易看混的字符。<br>
+      <b>提示「连不上服务器」</b>：确认一下网络，再试一次；还是不行就找管理员。
+    </div>
+
+    <h2 id="download">四、等它下完运行环境</h2>
+    <p>激活成功后开始下运行环境，第一次大约 24 MB。这期间面板上不会出现启动按钮，是正常的：</p>
+    <div class="flow">运行环境就绪前 · <b>[下载中 xx%]</b><br>下面的启动按钮是灰的，等进度走完才能点</div>
+    <ul>
+      <li>有进度、显示「下载中 xx%」，说明在正常工作</li>
+      <li>服务器同一时间只放行一台机器，前面有人下就得等几分钟</li>
+      <li>断了或者关机都不怕，下次从断的地方接着下</li>
+      <li>下完之后「启动游戏」才变成可以点的状态</li>
+      <li>DLSS 那些组件不占这一轮，启动后会在后台慢慢补</li>
+    </ul>
+    <div class="note">一般一分钟左右，慢的时候几分钟。这期间别关面板，也别去结束进程。</div>
+
+    <h2 id="panel">五、面板上都是什么</h2>
+    <img class="shot" src="/gta6box/files/panel.png" alt="主面板">
+    <table>
+      <tr><th>版本行</th><td>上面写着「运行环境已就绪」和当前版本号，说明运行环境齐了。</td></tr>
+      <tr><th>启动游戏</th><td>点它进游戏。游戏跑起来以后这个按钮会变成红色的「停止游戏」。</td></tr>
+      <tr><th>详情</th><td>点开能看到游戏本体路径、设备编号、上次同步时间和客户端版本。</td></tr>
+      <tr><th>运行日志</th><td>程序干过什么都在里面。点开才显示，不会一直占着屏幕。</td></tr>
+      <tr><th>设置</th><td>改开机自启、看服务端地址、卸载，都在这里。</td></tr>
+    </table>
+
+    <h2 id="game">六、准备游戏本体</h2>
+    <p>启动器里不含游戏文件。本体在群公告或网盘里，拿到之后分两种情况：</p>
+    <h3>情况 A：还是压缩包，没解压</h3>
+    <ol>
+      <li>把压缩包都放在同一个文件夹里，不用改名</li>
+      <li>面板会显示「检测到压缩包（49 卷）」</li>
+      <li>点 <b>解压游戏本体</b>，确认后等着</li>
+      <li>需要大约 <b>225 GB</b> 空闲空间，不够会直接告诉你，不会乱写文件</li>
+    </ol>
+    <div class="ok">解压完会自动把主程序放进游戏目录。<b>只有全部校验通过才会删压缩包</b>，中途出问题压缩包原样留着。已经解压过的电脑不会再出现这个按钮。</div>
+    <h3>情况 B：已经解压好了</h3>
+    <ul>
+      <li>「游戏本体」那里显示路径 → 说明已经找到了，直接下一步</li>
+      <li>显示「没找到」→ 点 <b>选游戏目录</b>，选中含 <kbd>game_scarlett_master.exe</kbd> 的那个文件夹</li>
+    </ul>
+
+    <h2 id="play">七、开始游戏</h2>
+    <div class="step"><div class="num">1</div><div class="b"><p>双击桌面 <b>GTA6Box</b> 图标。如果它已经在后台跑着，再双击会把原来的面板叫到前面来。</p></div></div>
+    <div class="step"><div class="num">2</div><div class="b"><p>点开「详情」，确认「游戏本体」那里显示的是路径。</p></div></div>
+    <div class="step"><div class="num">3</div><div class="b"><p>点 <b>启动游戏</b>。第一次进会多等十几秒。</p></div></div>
+    <div class="step"><div class="num">4</div><div class="b"><p>玩完切回面板点 <b>停止游戏</b>，或者在游戏里正常退出。</p></div></div>
+    <div class="note">启动参数会按你的电脑自动配好：N 卡用 DLSS，A 卡用 FSR，分辨率和画质看显存给，但不超显示器上限。</div>
+
+    <h2 id="sens">八、调鼠标灵敏度</h2>
+    <p>用键鼠玩的时候，进游戏之后直接按：</p>
+    <table>
+      <tr><th>PgUp</th><td>灵敏度 <b>调快</b>，每按一次 +15%</td></tr>
+      <tr><th>PgDn</th><td>灵敏度 <b>调慢</b>，每按一次 -15%</td></tr>
+      <tr><th>F9</th><td>手动切换鼠标捕获，也就是光标锁不锁</td></tr>
+    </table>
+    <div class="ok">调完<b>不用重启</b>，下次开游戏会<b>记住你调好的值</b>，不会回到默认。<br>
+      默认是 <kbd>0.015</kbd>，嫌快就一直按 PgDn。</div>
+    <p class="small" style="color:#64748b">这些只在用鼠标键盘时有意义。插着手柄的话，大部分情况直接用手柄就行。</p>
+
+    <h2 id="update">九、更新</h2>
+    <ul>
+      <li>有新版本会<b>自己在下</b>，下完自动替换、自动重启</li>
+      <li>不用再找管理员要新包，也不用重装</li>
+      <li>断了会接着下；新版本起不来会<b>自动退回上一版</b></li>
+    </ul>
+
+    <h2 id="move">十、换电脑 / 重装系统</h2>
+    <p>激活码是<b>一码一机</b>，认的是硬件指纹。换电脑或者重装系统以后，旧码在新机器上会提示「已被其他机器使用」。</p>
+    <table>
+      <tr><th>换电脑</th><td>找管理员在后台把你的码<b>解绑</b>，就能在新电脑上重新激活。</td></tr>
+      <tr><th>重装系统</th><td>一样，让管理员解绑一次。</td></tr>
+      <tr><th>同一台机器重装启动器</th><td>用<b>原来那个码</b>直接过，不用解绑。</td></tr>
+    </table>
+
+    <h2 id="uninstall">十一、卸载</h2>
+    <ol>
+      <li>打开面板，点 <b>设置</b></li>
+      <li>点左下角红色的 <b>卸载 GTA6Box</b></li>
+      <li>连着确认两次（都点「是」）才会真的卸载</li>
+    </ol>
+    <p class="small" style="color:#64748b">卸载会去掉开机自启、桌面快捷方式和程序本身；游戏本体不会被删。</p>
+
+    <h2 id="faq">十二、常见问题</h2>
+    <table>
+      <tr><th>双击图标没反应</th><td>它可能已经在后台跑着了，看右下角托盘（有时在 ^ 里），点一下图标；或者再双击一次桌面图标。</td></tr>
+      <tr><th>弹出「Windows 已保护你的电脑」</th><td>点「更多信息」，再点「仍要运行」。没买代码签名都会这样。</td></tr>
+      <tr><th>提示要输入激活码</th><td>正常，第一次用都要激活。找管理员拿码，一个码绑一台机器。</td></tr>
+      <tr><th>激活码提示「已被其他机器使用」</th><td>这个码绑在别的电脑上了。找管理员解绑，或者要个新码。</td></tr>
+      <tr><th>激活码提示「不存在 / 已停用」</th><td>先看看有没有输错；「已停用」是管理员把它关了，得换新码。</td></tr>
+      <tr><th>启动按钮是灰的</th><td>运行环境还没下完，等进度走完就能点。</td></tr>
+      <tr><th>下载一直在 0% 或者很慢</th><td>服务器同一时间只放行一台机器，要排队几分钟；排到之后断了也能接着下。</td></tr>
+      <tr><th>提示「没找到游戏」</th><td>点「选游戏目录」，选中含 <kbd>game_scarlett_master.exe</kbd> 的文件夹。选对一次就会一直记住。</td></tr>
+      <tr><th>提示空间不足</th><td>解压需要大约 225 GB 空闲，清一下磁盘，或者换个大一点的盘。</td></tr>
+      <tr><th>游戏起来又退出去</th><td>程序会记一次失败，连着失败会自动退回上一版。一直这样就把日志发给管理员。</td></tr>
+      <tr><th>能装在 C 盘吗</th><td>默认装在 <kbd>D:\GTA6Box</kbd>，不占 C 盘，也不建议装 C 盘。</td></tr>
+    </table>
+
+    <h2 id="help">十三、遇到问题怎么找管理员</h2>
+    <ol>
+      <li>打开面板，点 <b>运行日志</b>，或者点「设置」里的打开文件</li>
+      <li>用记事本打开 <kbd>app.log</kbd></li>
+      <li>复制<b>最后 10 行左右</b>发给管理员</li>
+      <li>顺便说清楚：你点了什么、看到什么提示，有截图更好</li>
+    </ol>
+    <div class="ok">有日志，几句话就能定位问题；没日志就只能猜。所以第一件事永远是先打开日志。</div>
+
+    <div class="cta">
+      <a class="btn" href="/gta6box/">下载 GTA6Box</a>
+      <a class="btn ghost" href="/gta6box/">返回首页</a>
+    </div>
+  </main>
+</div>
+
+<footer><div class="wrap">
+  <span>GTA6Box · 使用教程</span> · <span>只提供启动和更新工具，不含游戏本体</span>
+</div></footer>
+
+</body>
+</html>

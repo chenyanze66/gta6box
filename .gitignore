@@ -1,0 +1,55 @@
+# 构建产物
+bin/
+obj/
+dist/
+.vs/
+*.user
+*.suo
+
+# 服务端运行时数据（数据库、payload 文件、日志、诊断包）
+server/data/
+server/files/
+server/logs/
+*.db
+*.db-wal
+*.db-shm
+
+# 密钥与配置
+.env
+server/.env
+*.pem
+*.pfx
+
+# 客户端运行时
+versions/
+downloads/
+data/update/
+data/tools/
+logs/
+
+# 打包产物
+*.zip
+*.tar.gz
+*.7z
+*.exe
+!.gitignore
+
+# 但 UnRAR 是构建必需的
+!src/GTA6Box.Client.Core/Tools/UnRAR.exe
+!src/GTA6Box.Client.App/Tools/UnRAR.exe
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 编辑器/系统
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# 临时
+tmp/
+.dsh/

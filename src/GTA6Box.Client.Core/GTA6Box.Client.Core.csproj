@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\GTA6Box.Core\GTA6Box.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 内置 UnRAR：客户端自带，用户机器不需要装 WinRAR -->
+    <EmbeddedResource Include="Tools\UnRAR.exe" LogicalName="GTA6Box.UnRAR.exe" />
+    <EmbeddedResource Include="Tools\license.txt" LogicalName="GTA6Box.UnRAR.license.txt" />
+    <!-- 鼠标灵敏度热键代理（PgUp/PgDn 转发 + 记住数值） -->
+    <EmbeddedResource Include="Tools\sens-hotkey.ps1" LogicalName="GTA6Box.SensProxy.ps1" />
+  </ItemGroup>
+</Project>

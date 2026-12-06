@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GTA6Box 更新管理 v2（原型）</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--line:#e5e7eb;--ink:#111827;--muted:#6b7280;--brand:#2563eb;--ok:#15803d;--okbg:#dcfce7;--run:#1d4ed8;--runbg:#dbeafe;--wait:#4b5563;--waitbg:#e5e7eb;--warn:#b45309;--warnbg:#fef3c7;--err:#b91c1c;--errbg:#fee2e2;--radius:10px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+header{background:var(--panel);border-bottom:1px solid var(--line);padding:14px 24px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:20}
+header h1{font-size:16px;margin:0;font-weight:650}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px}
+.hgap{flex:1}
+.hnote{color:var(--muted);font-size:12px}
+.tag{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fafafa}
+.tag.warn{border-color:#fcd34d;background:var(--warnbg);color:var(--warn)}
+.tag.err{border-color:#fecaca;background:var(--errbg);color:var(--err);cursor:pointer}
+.tag.lock{border-color:#bfdbfe;background:var(--runbg);color:var(--run)}
+nav{display:flex;gap:4px;padding:0 24px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:53px;z-index:19}
+nav button{border:0;background:none;padding:11px 14px;font-size:14px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent}
+nav button.on{color:var(--brand);border-bottom-color:var(--brand);font-weight:600}
+main{padding:18px 24px 40px;max-width:1400px}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.kpi .k{color:var(--muted);font-size:12px;margin-bottom:4px}
+.kpi .v{font-size:22px;font-weight:650;line-height:1.2}
+.kpi .s{color:var(--muted);font-size:12px;margin-top:2px}
+.grid2{display:grid;grid-template-columns:1.05fr .95fr;gap:14px}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.grid2{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:14px}
+.card h3{margin:0 0 10px;font-size:13px;font-weight:650;color:#374151;display:flex;align-items:center;gap:8px}
+.card h3 .sub{font-weight:400;color:var(--muted);font-size:12px}
+.card h3 .right{margin-left:auto;font-weight:400}
+.bar{height:8px;border-radius:999px;background:#eef0f3;overflow:hidden}
+.bar > i{display:block;height:100%;background:var(--brand);border-radius:999px}
+.bar.mini{width:120px;flex:none;margin-right:10px}
+.row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed #f0f1f3;font-size:13px}
+.row:last-child{border-bottom:0}
+.row .g{flex:1;color:#374151;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .n{color:var(--muted);font-variant-numeric:tabular-nums}
+.pill{font-size:11px;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.run{background:var(--runbg);color:var(--run)}
+.pill.wait{background:var(--waitbg);color:var(--wait)}.pill.warn{background:var(--warnbg);color:var(--warn)}
+.pill.err{background:var(--errbg);color:var(--err)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{position:sticky;top:0;background:#fafbfc;color:#4b5563;font-weight:600;font-size:12px;z-index:1}
+tbody tr:hover{background:#f8fafc;cursor:pointer}
+td.mono{font-family:Consolas,monospace;font-size:12px}
+input,select{background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit;color:var(--ink)}
+input:focus,select:focus{outline:2px solid #bfdbfe;border-color:#93c5fd}
+.toolbar{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.toolbar .grow{flex:1}
+button.btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+button.btn:hover{background:#f8fafc}
+button.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+button.btn.danger{color:var(--err);border-color:#fecaca}
+button.btn.sm{padding:4px 9px;font-size:12px}
+.pager{display:flex;align-items:center;gap:8px;justify-content:flex-end;padding-top:10px;color:var(--muted);font-size:12px}
+.drawer{position:fixed;top:0;right:0;width:480px;height:100%;background:#fff;border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.06);transform:translateX(100%);transition:transform .18s ease;z-index:40;display:flex;flex-direction:column}
+.drawer.on{transform:none}
+.drawer .dh{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.drawer .db{padding:14px 16px;overflow:auto;flex:1}
+.kv{display:grid;grid-template-columns:100px 1fr;gap:6px 10px;font-size:13px;margin-bottom:14px}
+.kv .k{color:var(--muted)}
+.mask{position:fixed;inset:0;background:rgba(17,24,39,.28);opacity:0;pointer-events:none;transition:opacity .18s;z-index:30}
+.mask.on{opacity:1;pointer-events:auto}
+.tl{border-left:2px solid #eef0f3;margin-left:6px;padding-left:12px}
+.tl .it{position:relative;padding:0 0 12px}
+.tl .it:before{content:"";position:absolute;left:-17px;top:5px;width:8px;height:8px;border-radius:50%;background:#cbd5e1}
+.tl .it.ok:before{background:var(--ok)}.tl .it.err:before{background:var(--err)}
+.tl .t{color:var(--muted);font-size:12px}
+.modal{position:fixed;left:50%;top:22%;transform:translateX(-50%);width:430px;background:#fff;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.18);padding:18px;z-index:50;display:none}
+.modal.on{display:block}
+.modal h4{margin:0 0 8px;font-size:15px}
+.modal p{margin:6px 0 16px;color:var(--muted);font-size:13px}
+.modal .act{display:flex;gap:8px;justify-content:flex-end}
+.empty{padding:26px;text-align:center;color:var(--muted)}
+.sec{display:none}.sec.on{display:block}
+.legend{display:flex;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:8px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+#toasts{position:fixed;right:18px;top:14px;z-index:80;display:flex;flex-direction:column;gap:8px;width:340px}
+.toast{background:#fff;border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:8px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.10);font-size:13px;animation:slide .18s ease}
+.toast.err{border-left-color:var(--err)}.toast.ok{border-left-color:var(--ok)}.toast.warn{border-left-color:var(--warn)}
+.toast b{display:block;margin-bottom:2px}
+.toast .x{float:right;color:var(--muted);cursor:pointer;margin-left:8px}
+@keyframes slide{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+.banner{background:var(--errbg);border:1px solid #fecaca;color:#7f1d1d;border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;gap:10px;font-size:13px}
+.banner .grow{flex:1}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
+.chip.on{background:var(--brand);border-color:var(--brand);color:#fff}
+code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
+.mini-log{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font:12px/1.5 Consolas,monospace;max-height:180px;overflow:auto;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div id="toasts"></div>
+<header>
+  <h1>GTA6Box 更新管理</h1>
+  <span class="hnote"><span class="dot" id="sd"></span><span id="stext">服务正常 · 32ms</span></span>
+  <span class="tag warn">未设访问控制</span>
+  <span class="tag err" id="alertBadge" onclick="showTab('events')">告警 2</span>
+  <span class="hgap"></span>
+  <span class="hnote">最后刷新 <b id="last">--:--:--</b></span>
+  <select id="auto"><option value="5">每 5 秒</option><option value="30">每 30 秒</option><option value="0">关闭</option></select>
+  <button class="btn" onclick="refresh()">刷新</button>
+</header>
+
+<nav>
+  <button class="on" data-tab="overview">概览</button>
+  <button data-tab="devices">设备 <span class="tag" id="devCount">1024</span></button>
+  <button data-tab="versions">版本</button>
+  <button data-tab="events">事件</button>
+  <button data-tab="settings">设置</button>
+</nav>
+
+<main>
+
+<section class="sec on" id="sec-overview">
+  <div class="banner" id="banner"><span>⚠</span><span class="grow" id="bannerText">近 24 小时失败 12 台（阈值 10）· 磁盘剩余 29.4GB</span><button class="btn sm" onclick="showTab('events')">查看事件</button><button class="btn sm" onclick="dismissBanner()">忽略</button></div>
+  <div class="kpis">
+    <div class="kpi"><div class="k">最新版本</div><div class="v">1.2.0</div><div class="s"><span class="pill warn">灰度 20%</span></div></div>
+    <div class="kpi"><div class="k">设备总数</div><div class="v">1024</div><div class="s">在线 998 · 24h 活跃</div></div>
+    <div class="kpi"><div class="k">已更新到最新</div><div class="v">812</div><div class="s">覆盖率 79.3%</div></div>
+    <div class="kpi"><div class="k">下载中</div><div class="v">1</div><div class="s" id="kDownSub">46.4 / 110.9 MB</div></div>
+    <div class="kpi"><div class="k">排队等待</div><div class="v">37</div><div class="s">最近 retry 12s</div></div>
+    <div class="kpi"><div class="k">近 24h 失败</div><div class="v" style="color:var(--err)">12</div><div class="s">4 类原因</div></div>
+  </div>
+
+  <div class="card">
+    <h3>更新覆盖 <span class="sub" id="covSub">812 / 1024 台已在 1.2.0</span></h3>
+    <div class="bar"><i style="width:79%"></i></div>
+    <div class="legend"><span><i style="background:var(--ok)"></i>已完成 812</span><span><i style="background:var(--run)"></i>下载中 1</span><span><i style="background:#cbd5e1"></i>排队 37</span><span><i style="background:var(--err)"></i>失败 12</span><span><i style="background:#94a3b8"></i>离线 174</span><span style="margin-left:auto">按 413 KB/s 单槽，剩余约 <b>9 小时 20 分</b></span></div>
+  </div>
+
+  <div class="grid2">
+    <div>
+      <div class="card"><h3>版本分布 <span class="sub">点击行看该版本设备</span></h3><div id="verList"></div></div>
+      <div class="card"><h3>失败原因 <span class="sub">点击行看设备</span></h3><div id="failList"></div></div>
+      <div class="card"><h3>告警 <span class="sub">页内提示，暂不外发</span><span class="right"><button class="btn sm" onclick="toast('err','失败设备超阈值','近 24 小时 12 台 > 阈值 10')">模拟一条</button></span></h3><div id="alertList"></div></div>
+    </div>
+    <div>
+      <div class="card"><h3>当前下载 <span class="sub">单槽队列</span></h3><div id="slotBox"></div></div>
+      <div class="card"><h3>队列 <span class="sub">同一时刻只放一台</span></h3><div id="queueBox"></div></div>
+      <div class="card"><h3>服务健康</h3><div id="healthBox"></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="sec-devices">
+  <div class="toolbar">
+    <input id="q" placeholder="搜索设备 ID / GPU / 主机名" style="width:260px" oninput="renderDevices()">
+    <select id="fVer" onchange="renderDevices()"><option value="">全部版本</option><option>1.2.0</option><option>1.1.0</option><option>1.0.0</option><option>(未安装)</option></select>
+    <select id="fStat" onchange="renderDevices()"><option value="">全部状态</option><option>已完成</option><option>下载中</option><option>排队</option><option>失败</option><option>离线</option></select>
+    <span class="grow"></span><span class="hnote" id="devHint"></span>
+    <button class="btn" onclick="toast('ok','已导出','devices-20261205.csv（原型占位）')">导出 CSV</button>
+  </div>
+  <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 230px)">
+    <table><thead><tr><th>设备</th><th>当前版本</th><th>状态</th><th>平台 / GPU</th><th>最后心跳</th><th>最近失败</th><th>诊断</th></tr></thead>
+    <tbody id="devBody"></tbody></table>
+  </div>
+  <div class="pager"><span id="pageInfo"></span><button class="btn" onclick="page(-1)">上一页</button><button class="btn" onclick="page(1)">下一页</button></div>
+</section>
+
+<section class="sec" id="sec-versions">
+  <div class="card">
+    <h3>灰度编排 <span class="sub">当前 1.2.0 · 灰度 20%</span></h3>
+    <div class="bar" style="margin:6px 0 10px"><i id="rollBar" style="width:20%"></i></div>
+    <div class="toolbar">
+      <span class="hnote" id="rollText">已放开 20%（约 205 台）</span>
+      <span class="grow"></span>
+      <button class="btn" onclick="setRollout(5)">收到 5 台</button>
+      <button class="btn" onclick="setRollout(20)">20%</button>
+      <button class="btn" onclick="setRollout(50)">50%</button>
+      <button class="btn primary" onclick="setRollout(100)">放全员</button>
+      <button class="btn danger" onclick="setRollout(0)">暂停发布</button>
+    </div>
+    <div class="chips" style="margin-top:6px"><span class="chip on">按设备 ID 哈希取模</span><span class="chip">指定白名单（未实现）</span></div>
+  </div>
+  <div class="card" style="padding:0;overflow:auto">
+    <table><thead><tr><th>版本</th><th>发布时间</th><th>文件数</th><th>大小</th><th>覆盖率</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody id="verBody"></tbody></table>
+  </div>
+  <div class="card">
+    <h3>发布新版本</h3>
+    <p class="hnote" style="margin:0 0 10px">本机执行：<code>tools\publish-remote.ps1 -PayloadDir "D:\Apps\Darner" -Version 1.2.1</code></p>
+    <div class="toolbar"><input id="relVer" placeholder="版本号，例如 1.2.1" style="width:180px"><button class="btn primary" onclick="toast('ok','已记录发布','仍以 publish-remote.ps1 为准')">发布</button></div>
+  </div>
+</section>
+
+<section class="sec" id="sec-events">
+  <div class="toolbar">
+    <select id="evLevel" onchange="renderEvents()"><option value="">全部级别</option><option>失败</option><option>回滚</option><option>告警</option><option>信息</option></select>
+    <input id="evDev" placeholder="按设备过滤" style="width:220px" oninput="renderEvents()">
+  </div>
+  <div class="card"><div id="evBox" class="tl"></div></div>
+</section>
+
+<section class="sec" id="sec-settings">
+  <div class="card">
+    <h3>分发</h3>
+    <div class="toolbar"><span style="width:150px">限速</span><input value="0" style="width:120px"><span class="hnote">KB/s，0 = 不限速（3Mbps 实测 413 KB/s）</span></div>
+    <div class="toolbar"><span style="width:150px">单槽队列</span><select><option>开启（推荐）</option><option>关闭（并发）</option></select></div>
+    <div class="toolbar"><span style="width:150px">预留空间</span><input value="500" style="width:120px"><span class="hnote">GB，低于此值拒绝解压</span></div>
+  </div>
+  <div class="card">
+    <h3>告警规则 <span class="sub">先只在页面弹出，不外发</span></h3>
+    <div class="toolbar"><span style="width:150px">失败设备阈值</span><input value="3" style="width:80px"><span class="hnote">近 1 小时连续失败台数</span></div>
+    <div class="toolbar"><span style="width:150px">磁盘告警</span><input value="10" style="width:80px"><span class="hnote">剩余百分比</span></div>
+    <div class="toolbar"><span style="width:150px">服务不可用</span><select><option>立即告警</option><option>连续 2 次</option></select></div>
+    <div class="toolbar"><span class="hnote">后续接企业微信/邮件时，这里的规则直接复用</span></div>
+  </div>
+  <div class="card">
+    <h3>诊断包 <span class="sub">按需抓取</span></h3>
+    <div class="toolbar"><span style="width:150px">保留天数</span><input value="30" style="width:80px"><span class="hnote">单包通常 &lt;100KB（gzip 日志 + 环境快照）</span></div>
+  </div>
+  <div class="card">
+    <h3>访问控制 <span class="sub">写操作需要 token</span></h3>
+    <div class="toolbar"><span style="width:150px">管理 token</span><input type="password" value="************" style="width:220px"><button class="btn" onclick="toast('ok','已保存','写操作将带上 X-Admin-Token')">保存</button></div>
+    <div class="toolbar"><span class="hnote">未配置时只读可用、写操作禁用</span></div>
+  </div>
+</section>
+
+</main>
+
+<div class="mask" id="mask" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer">
+  <div class="dh"><b id="dName">设备</b><span style="flex:1"></span><button class="btn sm" onclick="closeDrawer()">关闭</button></div>
+  <div class="db" id="dBody"></div>
+</aside>
+
+<div class="modal" id="modal"><h4 id="mTitle">确认</h4><p id="mText"></p>
+  <div class="act"><button class="btn" onclick="closeModal()">取消</button><button class="btn danger" id="mOk">确认</button></div></div>
+
+<script>
+var seed = 42;
+function rnd(){ seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+function pick(a){ return a[Math.floor(rnd() * a.length)]; }
+function buildMock(){
+  var gpus = ["RTX 5070","RTX 4070 SUPER","RTX 3060","RTX 4060 Ti","RX 9070 XT","RTX 3080","GTX 1660"];
+  var plats = ["Windows 11 24H2","Windows 10 22H2","Windows 11 23H2"];
+  var fails = ["连接超时","sha256 不匹配","磁盘空间不足","权限拒绝","服务端 503"];
+  var devs = [];
+  for (var i = 0; i < 1024; i++){
+    var r = rnd();
+    var ver = r < 0.793 ? "1.2.0" : (r < 0.975 ? "1.1.0" : (r < 0.995 ? "1.0.0" : "(未安装)"));
+    var st, err = "", sec;
+    if (r < 0.793){ st = "已完成"; sec = Math.floor(rnd()*72000); }
+    else if (i === 7){ st = "下载中"; sec = 2; }
+    else if (r < 0.975){ st = "排队"; sec = Math.floor(rnd()*900); }
+    else if (r < 0.987){ st = "失败"; err = pick(fails); sec = Math.floor(rnd()*86400); }
+    else { st = "离线"; sec = Math.floor(rnd()*172800); }
+    devs.push({ id: "dev_" + (1000000 + i * 7919 % 999999).toString(16).slice(0,10), ver: ver, status: st,
+      plat: pick(plats), gpu: pick(gpus), sec: sec, err: err, diag: rnd() < 0.05 });
+  }
+  return devs;
+}
+var D = buildMock();
+var rollout = { mode: "percent", percent: 20 };
+
+function toast(kind, title, text){
+  var box = document.getElementById("toasts");
+  var el = document.createElement("div");
+  el.className = "toast " + (kind || "");
+  el.innerHTML = '<span class="x">×</span><b>' + title + '</b>' + (text || "");
+  el.querySelector(".x").onclick = function(){ box.removeChild(el); };
+  box.appendChild(el);
+  setTimeout(function(){ if (el.parentNode) box.removeChild(el); }, 5000);
+}
+function dismissBanner(){ document.getElementById("banner").style.display = "none"; toast("ok", "已忽略本次告警", "24 小时内不再提示同类"); }
+
+function fmtAge(s){ if (s < 60) return s + " 秒前"; if (s < 3600) return Math.floor(s/60) + " 分钟前"; if (s < 86400) return Math.floor(s/3600) + " 小时前"; return Math.floor(s/86400) + " 天前"; }
+function pill(st){ var m = {"已完成":"ok","下载中":"run","排队":"wait","失败":"err","离线":"wait"}; return '<span class="pill ' + (m[st]||"wait") + '">' + st + '</span>'; }
+function refresh(){ document.getElementById("last").textContent = new Date().toLocaleTimeString("zh-CN", {hour12:false}); }
+
+function renderOverview(){
+  var vers = [
+    { v:"1.2.0", n:812, revoked:false, size:"110.9 MB" },
+    { v:"1.1.0", n:187, revoked:true,  size:"24 MB" },
+    { v:"1.0.0", n:25,  revoked:false, size:"12 MB" }
+  ];
+  document.getElementById("verList").innerHTML = vers.map(function(x){
+    var pct = (x.n / 1024 * 100).toFixed(1);
+    return '<div class="row" onclick="gotoDevices(\'' + x.v + '\')">' +
+      '<span class="g" style="flex:none;width:190px">' + x.v + (x.revoked ? ' <span class="pill err">已撤销</span>' : '') + '</span>' +
+      '<span class="bar mini"><i style="width:' + pct + '%"></i></span>' +
+      '<span class="n" style="width:180px;text-align:right">' + x.n + ' 台 · ' + pct + '% · ' + x.size + '</span></div>';
+  }).join("");
+
+  var fails = [ ["连接超时",6], ["sha256 不匹配",3], ["磁盘空间不足",2], ["权限拒绝",1] ];
+  document.getElementById("failList").innerHTML = fails.map(function(f){
+    var pct = f[1] / 12 * 100;
+    return '<div class="row" onclick="showTab(\'devices\');toast(\'info\',\'已按原因筛选\',\'' + f[0] + '：' + f[1] + ' 台\')">' +
+      '<span class="g" style="flex:none;width:150px">' + f[0] + '</span>' +
+      '<span class="bar mini"><i style="width:' + pct + '%;background:var(--err)"></i></span>' +
+      '<span class="n" style="width:60px;text-align:right">' + f[1] + ' 台</span></div>';
+  }).join("");
+
+  var alerts = [
+    ["err","失败设备 12 台超阈值","18:30 · 阈值 10"],
+    ["warn","磁盘剩余 29.4GB（73%）","18:12 · 阈值 10%"],
+    ["ok","服务恢复正常","17:58 · 中断 42 秒"]
+  ];
+  document.getElementById("alertList").innerHTML = alerts.map(function(a){
+    return '<div class="row"><span class="pill ' + a[0] + '">' + (a[0]==="err"?"告警":a[0]==="warn"?"注意":"恢复") + '</span>' +
+      '<span class="g">' + a[1] + '</span><span class="n">' + a[2] + '</span></div>';
+  }).join("");
+
+  document.getElementById("slotBox").innerHTML =
+    '<div class="row"><span class="g">dev_a8972211d3 · Windows 11 · RTX 5070</span><span class="pill run">下载中 42%</span></div>' +
+    '<div class="bar" style="margin:8px 0 10px"><i style="width:42%"></i></div>' +
+    '<div class="row"><span class="g">46.4 / 110.9 MB · 413 KB/s</span><span class="n">剩余约 2 分 40 秒</span></div>' +
+    '<div class="row"><span class="g">租约到期</span><span class="n">7 分 12 秒后（有进度自动续）</span></div>' +
+    '<div style="margin-top:10px"><button class="btn danger" onclick="confirmRelease()">收回名额</button></div>';
+
+  document.getElementById("queueBox").innerHTML =
+    '<div class="row"><span class="g">等待中</span><span class="n">37 台</span></div>' +
+    '<div class="row"><span class="g">最近 retry</span><span class="n">12 秒后</span></div>' +
+    '<div class="row"><span class="g">最远 retry</span><span class="n">172 秒后</span></div>' +
+    '<div class="row"><span class="g">推完全部</span><span class="n">约 9 小时 20 分</span></div>';
+
+  document.getElementById("healthBox").innerHTML =
+    '<div class="row"><span class="g">HTTP /health</span><span class="pill ok">200 · 32ms</span></div>' +
+    '<div class="row"><span class="g">磁盘</span><span class="n">29.4 / 40 GB</span></div>' +
+    '<div class="row"><span class="g">数据库</span><span class="n">1.8 MB · WAL</span></div>' +
+    '<div class="row"><span class="g">payload</span><span class="pill ok">206 正常</span></div>' +
+    '<div class="row"><span class="g">systemd</span><span class="n">active · 26 分钟</span></div>';
+}
+
+var pageNo = 0, pageSize = 12, filtered = [];
+function renderDevices(){
+  var q = (document.getElementById("q").value || "").toLowerCase();
+  var fv = document.getElementById("fVer").value;
+  var fs = document.getElementById("fStat").value;
+  filtered = D.filter(function(d){
+    if (q && (d.id + d.gpu + d.plat).toLowerCase().indexOf(q) < 0) return false;
+    if (fv && d.ver !== fv) return false;
+    if (fs && d.status !== fs) return false;
+    return true;
+  });
+  var pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  if (pageNo >= pages) pageNo = pages - 1;
+  var slice = filtered.slice(pageNo * pageSize, pageNo * pageSize + pageSize);
+  document.getElementById("devBody").innerHTML = slice.map(function(d){
+    return '<tr onclick="openDrawer(\'' + d.id + '\')">' +
+      '<td class="mono">' + d.id + '</td><td>' + d.ver + '</td><td>' + pill(d.status) + '</td>' +
+      '<td class="hnote">' + d.plat + ' · ' + d.gpu + '</td>' +
+      '<td class="hnote">' + fmtAge(d.sec) + '</td><td class="hnote">' + (d.err || "—") + '</td>' +
+      '<td>' + (d.diag ? '<span class="pill ok">已抓取</span>' : '<button class="btn sm" onclick="event.stopPropagation();requestDiag(\'' + d.id + '\')">抓诊断</button>') + '</td></tr>';
+  }).join("") || '<tr><td colspan="7" class="empty">没有符合条件的设备</td></tr>';
+  document.getElementById("devHint").textContent = "匹配 " + filtered.length + " 台";
+  document.getElementById("pageInfo").textContent = "第 " + (pageNo + 1) + " / " + pages + " 页";
+  document.getElementById("devCount").textContent = filtered.length;
+}
+function page(d){ pageNo += d; if (pageNo < 0) pageNo = 0; renderDevices(); }
+function gotoDevices(ver){ showTab("devices"); document.getElementById("fVer").value = ver; pageNo = 0; renderDevices(); }
+function requestDiag(id){ toast("info", "已下发抓取指令", id + " 下次心跳（≤60 秒）会上传诊断包"); }
+
+function openDrawer(id){
+  var d = D.filter(function(x){ return x.id === id; })[0];
+  if (!d) return;
+  document.getElementById("dName").textContent = d.id;
+  var log = "[18:12:41] 开始更新 (未安装) -> 1.2.0\n[18:12:41] claim granted lease=8f3a\n[18:12:44] download darner.exe 2%\n[18:12:52] download darner.exe 9%\n[18:13:10] 下载失败: 连接超时 (30s)\n[18:13:10] 保留 .part 41.2MB，等待重试";
+  document.getElementById("dBody").innerHTML =
+    '<div class="kv">' +
+      '<span class="k">状态</span><span>' + pill(d.status) + '</span>' +
+      '<span class="k">版本</span><span>' + d.ver + '</span>' +
+      '<span class="k">平台</span><span>' + d.plat + '</span>' +
+      '<span class="k">显卡</span><span>' + d.gpu + '</span>' +
+      '<span class="k">最后心跳</span><span>' + fmtAge(d.sec) + '</span>' +
+      '<span class="k">最近失败</span><span>' + (d.err || "—") + '</span>' +
+    '</div>' +
+    '<div class="toolbar"><button class="btn" onclick="requestDiag(\'' + d.id + '\')">抓诊断包</button>' +
+    '<button class="btn" onclick="toast(\'ok\',\'已通知重试\',\'' + d.id + '\')">强制重试</button>' +
+    '<button class="btn danger" onclick="toast(\'warn\',\'已踢出队列\',\'' + d.id + '\')">踢出队列</button></div>' +
+    '<h3 style="margin:14px 0 6px;font-size:13px">最近日志（随上报附带的 20 行摘要）</h3>' +
+    '<div class="mini-log">' + log.replace(/&/g,"&amp;").replace(/</g,"&lt;") + '</div>' +
+    '<h3 style="margin:14px 0 8px;font-size:13px">事件</h3><div class="tl">' +
+    [['12-05 18:13','err','下载失败：连接超时，保留 .part 41.2MB'],['12-05 18:08','ok','claim granted'],['12-04 21:03','ok','applied 1.1.0']].map(function(h){
+      return '<div class="it ' + h[1] + '"><div class="t">' + h[0] + '</div><div>' + h[2] + '</div></div>';
+    }).join("") + '</div>';
+  document.getElementById("drawer").classList.add("on");
+  document.getElementById("mask").classList.add("on");
+}
+function closeDrawer(){ document.getElementById("drawer").classList.remove("on"); document.getElementById("mask").classList.remove("on"); }
+
+function setRollout(pct){
+  rollout.percent = pct;
+  document.getElementById("rollBar").style.width = Math.max(2, pct) + "%";
+  document.getElementById("rollText").textContent = pct === 0 ? "已暂停，所有设备看不到新版本" : (pct === 100 ? "已放全员" : "已放开 " + pct + "%（约 " + Math.round(1024 * pct / 100) + " 台）");
+  toast(pct === 0 ? "warn" : "ok", "灰度已调整为 " + pct + "%", "客户端下个心跳生效");
+}
+
+function renderVersions(){
+  var rows = [
+    ["1.2.0","12-05 18:06",32,"110.9 MB","79.3%","最新"],
+    ["1.1.0","12-05 17:52",4,"24 MB","97.5%","已撤销"],
+    ["1.0.0","12-05 17:47",3,"12 MB","99.5%","历史"]
+  ];
+  document.getElementById("verBody").innerHTML = rows.map(function(r){
+    var revoked = r[5] === "已撤销";
+    return '<tr><td class="mono">' + r[0] + '</td><td class="hnote">' + r[1] + '</td><td>' + r[2] + '</td><td>' + r[3] + '</td><td>' + r[4] + '</td>' +
+      '<td>' + (revoked ? '<span class="pill err">已撤销</span>' : '<span class="pill ok">' + r[5] + '</span>') + '</td>' +
+      '<td><button class="btn sm" onclick="confirmRevoke(\'' + r[0] + '\',' + revoked + ')">' + (revoked ? "恢复" : "撤销") + '</button></td></tr>';
+  }).join("");
+}
+
+function renderEvents(){
+  var lv = document.getElementById("evLevel").value;
+  var dev = document.getElementById("evDev").value.toLowerCase();
+  var evs = [
+    ["12-05 18:30","err","近 24h 失败 12 台，超过阈值 10","告警"],
+    ["12-05 18:12","ok","dev_a8972211d3 更新完成 1.2.0","信息"],
+    ["12-05 18:10","err","dev_7c31aa90bd 失败：sha256 不匹配","失败"],
+    ["12-05 18:06","","发布 1.2.0（灰度 20%）","信息"],
+    ["12-05 17:58","err","dev_b9021d3e44 看门狗回滚 1.1.0 → 1.0.0","回滚"],
+    ["12-05 17:52","","撤销 1.1.0","信息"],
+    ["12-05 17:47","","发布 1.0.0","信息"]
+  ];
+  var list = evs.filter(function(e){
+    if (lv && e[3] !== lv) return false;
+    if (dev && e[2].toLowerCase().indexOf(dev) < 0) return false;
+    return true;
+  });
+  document.getElementById("evBox").innerHTML = list.map(function(e){
+    return '<div class="it ' + (e[1] === "ok" ? "ok" : e[1] === "err" ? "err" : "") + '"><div class="t">' + e[0] + '</div><div>' + e[2] + ' <span class="pill wait">' + e[3] + '</span></div></div>';
+  }).join("") || '<div class="empty">没有匹配事件</div>';
+}
+
+function confirmRelease(){
+  document.getElementById("mTitle").textContent = "收回下载名额？";
+  document.getElementById("mText").textContent = "当前设备会被中断，下次重新排队（已下载部分保留）。";
+  document.getElementById("mOk").textContent = "收回";
+  document.getElementById("mOk").onclick = function(){ closeModal(); toast("warn","已收回名额","该设备 60 秒后可重新申领"); };
+  document.getElementById("modal").classList.add("on");
+}
+function confirmRevoke(v, revoked){
+  document.getElementById("mTitle").textContent = (revoked ? "恢复版本 " : "撤销版本 ") + v + "？";
+  document.getElementById("mText").textContent = revoked ? "恢复后客户端会重新允许安装该版本。" : "撤销后客户端会拒装并回退到上一版。";
+  document.getElementById("mOk").textContent = revoked ? "恢复" : "撤销";
+  document.getElementById("mOk").onclick = function(){ closeModal(); toast(revoked ? "ok" : "warn", "已" + (revoked ? "恢复" : "撤销") + " " + v, "客户端下个心跳生效"); };
+  document.getElementById("modal").classList.add("on");
+}
+function closeModal(){ document.getElementById("modal").classList.remove("on"); }
+
+function showTab(name){
+  var tabs = document.querySelectorAll("nav button");
+  for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle("on", tabs[i].dataset.tab === name);
+  var secs = document.querySelectorAll(".sec");
+  for (var j = 0; j < secs.length; j++) secs[j].classList.toggle("on", secs[j].id === "sec-" + name);
+}
+document.querySelectorAll("nav button").forEach(function(b){ b.onclick = function(){ showTab(b.dataset.tab); location.hash = b.dataset.tab; }; });
+if (location.hash) showTab(location.hash.slice(1));
+
+renderOverview(); renderDevices(); renderVersions(); renderEvents(); refresh();
+setTimeout(function(){ toast("warn", "失败设备超阈值", "近 1 小时 12 台 > 阈值 10（示例告警）"); }, 900);
+var timer = null;
+function armTimer(){ if (timer) clearInterval(timer); var s = parseInt(document.getElementById("auto").value, 10); if (s > 0) timer = setInterval(refresh, s * 1000); }
+document.getElementById("auto").onchange = armTimer;
+armTimer();
+</script>
+</body>
+</html>

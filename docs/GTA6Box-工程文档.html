@@ -1,0 +1,241 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>GTA6Box 工程说明</title><style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #1b1f24; font: 15px/1.75 "Noto Sans SC", "Microsoft YaHei", sans-serif; }
+.page { max-width: 860px; margin: 0 auto; padding: 48px 40px 80px; }
+h1 { font-size: 30px; margin: 0 0 8px; }
+h2 { font-size: 21px; margin: 40px 0 12px; padding-top: 14px; border-top: 1px solid #e8ebef; }
+h3 { font-size: 17px; margin: 26px 0 8px; }
+code { font-family: Consolas, monospace; font-size: 13px; background: #f3f5f8; padding: 1px 5px; border-radius: 4px; }
+pre { background: #0f1216; color: #d7dee8; padding: 16px 18px; border-radius: 8px; overflow: auto; font-size: 13px; line-height: 1.6; }
+pre code { background: none; padding: 0; color: inherit; }
+table { width: 100%; border-collapse: collapse; margin: 16px 0 8px; font-size: 14px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #e8ebef; vertical-align: top; }
+th { background: #f7f9fb; font-weight: 600; color: #46505c; }
+hr { border: 0; border-top: 1px solid #e8ebef; margin: 34px 0; }
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+@page { size: A4; margin: 16mm 14mm; }
+h2, h3 { break-after: avoid; }
+table, pre { break-inside: avoid; }
+</style></head><body><div class="page"><h1>GTA6Box 工程说明</h1>
+<p>版本：2026.12.06.0427（客户端与服务端同号）</p>
+<p>编写日期：2026-12-06</p>
+<p>适用范围：Windows 客户端、更新服务、官网与教程、运维脚本</p>
+<hr>
+<h2>1. 概述</h2>
+<p>GTA6Box 是一套面向非技术用户的「安装 → 激活 → 更新 → 启动」工具链。用户只接触一个安装器和一个托盘面板；版本下发、文件校验、失败回滚、设备绑定全部由客户端与服务端协作完成。</p>
+<p><strong>验收基线</strong></p>
+<table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>
+<tr><td>全新机器首装耗时</td><td>60 秒（实测，24.2 MB 必需文件）</td></tr>
+<tr><td>运行环境总大小</td><td>必需 24.2 MB + 可选 67.7 MB（DLSS 组件后台补）</td></tr>
+<tr><td>客户端形态</td><td>.NET 8 单文件自包含，约 67.8 MB</td></tr>
+<tr><td>服务端</td><td>FastAPI + SQLite（WAL），单机单进程</td></tr>
+<tr><td>双环境</td><td>线上 8767 / 调试 8768，数据与文件隔离</td></tr>
+</tbody></table>
+<hr>
+<h2>2. 术语</h2>
+<table><thead><tr><th>术语</th><th>含义</th></tr></thead><tbody>
+<tr><td>运行环境（payload）</td><td>客户端下载的实际游戏兼容层与脚本，按版本目录存放</td></tr>
+<tr><td>版本指针</td><td><code>current.txt</code> / <code>prev.txt</code>，记录当前与上一版本</td></tr>
+<tr><td>槽位（slot）</td><td>服务端单下载并发控制，同一时刻只允许一台设备下载</td></tr>
+<tr><td>可选文件</td><td>manifest 中 <code>optional=true</code> 的文件，首装不阻塞</td></tr>
+<tr><td>诊断包</td><td>客户端采集的硬件与日志摘要，供后台排查</td></tr>
+</tbody></table>
+<hr>
+<h2>3. 系统架构</h2>
+<pre><code>┌──────────────────────┐     HTTPS      ┌──────────────────────┐
+│  Windows 客户端      │ ─────────────► │  Caddy（反代/静态）   │
+│  .NET 8 单文件       │                └─────────┬────────────┘
+│  ├ 版本引擎          │                          │
+│  ├ 启动器 / 解压     │                ┌─────────▼────────────┐
+│  └ 托盘 / 设置       │                │ FastAPI 服务端        │
+└──────────────────────┘                │  ├ manifest 生成      │
+                                        │  ├ 文件 Range 分发    │
+┌──────────────────────┐                │  ├ 槽位队列 / 灰度    │
+│ 官网 / 教程（静态）  │ ◄───────────── │  └ 激活码 / 设备 / RBAC│
+└──────────────────────┘                └─────────┬────────────┘
+                                                  │
+                                        ┌─────────▼────────────┐
+                                        │ SQLite（WAL）         │
+                                        └──────────────────────┘</code></pre>
+<p><strong>对外路径</strong></p>
+<table><thead><tr><th>路径</th><th>用途</th><th>后端</th></tr></thead><tbody>
+<tr><td><code>/gta6/api/*</code></td><td>客户端 API</td><td>8767</td></tr>
+<tr><td><code>/gta6/f/&lt;ver&gt;/*</code></td><td>版本文件下载（需设备鉴权）</td><td>8767</td></tr>
+<tr><td><code>/gta6/c/*</code></td><td>客户端 exe 下载</td><td>8767</td></tr>
+<tr><td><code>/gta6-ops-k7m3x9/</code></td><td>后台控制台</td><td>8767</td></tr>
+<tr><td><code>/gta6-dev/*</code></td><td>调试环境（同上结构）</td><td>8768</td></tr>
+<tr><td><code>/gta6box/</code></td><td>官网</td><td>静态</td></tr>
+<tr><td><code>/gta6box/guide</code></td><td>使用教程</td><td>静态</td></tr>
+</tbody></table>
+<hr>
+<h2>4. 客户端设计</h2>
+<h3>4.1 目录布局</h3>
+<pre><code>&lt;安装目录&gt;/
+├─ GTA6Box.exe          单文件主程序
+├─ current.txt          当前版本
+├─ prev.txt             上一版本（回滚用）
+├─ versions/&lt;ver&gt;/      运行环境各版本
+├─ data/
+│  ├─ device.json       设备 ID / token / 指纹
+│  ├─ config.json       服务端地址、启动脚本、游戏目录
+│  ├─ hardware.json     显卡/显存/分辨率缓存
+│  ├─ progress.json     实时进度（面板读取）
+│  ├─ user-settings/    用户画质配置（启动时套入 payload）
+│  └─ tools/            内嵌解压工具、灵敏度热键脚本
+└─ logs/app.log         运行日志</code></pre>
+<h3>4.2 启动流程</h3>
+<ol><li>单实例互斥锁；已存在实例则通过命名事件唤起面板</li><li>读取设备身份；未激活则弹出激活窗口</li><li>后台同步线程：获取 manifest → 规划 → 下载 → 校验 → 原子切换</li><li>面板展示版本、游戏目录、设备、上次同步、进度、日志</li><li>点击「启动游戏」：拉起 <code>play.ps1</code>（包内相对路径）→ <code>darner.exe play</code></li><li>60 秒看门狗：确认启动成功或上报失败并回滚</li></ol>
+<h3>4.3 版本切换与回滚</h3>
+<ul>
+<li>新版本先写入 <code>versions/&lt;ver&gt;</code>，校验全部通过后才写 <code>current.txt</code></li>
+<li>切换前把旧版本写入 <code>prev.txt</code></li>
+<li>启动失败累计到阈值（2 次）自动切回 <code>prev</code></li>
+<li>每个版本目录带 <code>.manifest.json</code>，可离线校验</li>
+</ul>
+<hr>
+<h2>5. 更新引擎</h2>
+<h3>5.1 manifest 结构</h3>
+<pre><code>{
+  &quot;schema&quot;: 1,
+  &quot;latest&quot;: &quot;2026.12.06.0427&quot;,
+  &quot;client&quot;: { &quot;version&quot;: &quot;2026.12.06.0427&quot;, &quot;url&quot;: &quot;/c/GTA6Box.exe&quot;, &quot;size&quot;: 0, &quot;sha256&quot;: &quot;&quot; },
+  &quot;files&quot;: [
+    { &quot;path&quot;: &quot;play.ps1&quot;, &quot;size&quot;: 3021, &quot;sha256&quot;: &quot;...&quot;, &quot;url&quot;: &quot;/f/2026.12.06.0427/play.ps1&quot;, &quot;optional&quot;: false },
+    { &quot;path&quot;: &quot;nvidia-sdk/Streamline/bin/x64/nvngx_dlss.dll&quot;, &quot;size&quot;: 59340184, &quot;optional&quot;: true }
+  ],
+  &quot;revoked&quot;: [], &quot;min&quot;: null, &quot;rollout&quot;: { &quot;mode&quot;: &quot;all&quot;, &quot;percent&quot;: 100 }
+}</code></pre>
+<h3>5.2 下载流程</h3>
+<ol><li>服务端按设备分配槽位（TTL 租约），未拿到返回 429 + 建议等待时间</li><li>客户端按文件粒度断点续传，<code>.part</code> 保留，下次接着下</li><li>每个文件校验 sha256，失败删除该文件并重试</li><li>全部必需文件就绪 → 写 manifest → 切指针 → 上报 <code>applied</code></li><li>可选文件由后台任务补齐，不阻塞启动</li></ol>
+<h3>5.3 体积优化</h3>
+<table><thead><tr><th>项</th><th>变化</th></tr></thead><tbody>
+<tr><td>重复的 <code>darner.exe</code></td><td>剔除（-19.9 MB）</td></tr>
+<tr><td>DLSS/Streamline 组件</td><td>标为可选，首装不下（-67.7 MB）</td></tr>
+<tr><td>结果</td><td>首装从 110.9 MB 降到 24.2 MB，耗时 4 分 38 秒 → 60 秒</td></tr>
+</tbody></table>
+<hr>
+<h2>6. 服务端设计</h2>
+<h3>6.1 数据模型</h3>
+<table><thead><tr><th>表</th><th>用途</th></tr></thead><tbody>
+<tr><td><code>devices</code></td><td>设备、指纹、版本、显卡、卸载标记、诊断时间</td></tr>
+<tr><td><code>codes</code></td><td>激活码、绑定设备、停用状态</td></tr>
+<tr><td><code>users</code> / <code>sessions</code></td><td>后台账号与登录会话</td></tr>
+<tr><td><code>reports</code></td><td>上报事件（含 gpu / duration / os）</td></tr>
+<tr><td><code>events</code></td><td>后台操作审计</td></tr>
+<tr><td><code>slot</code></td><td>下载槽位租约</td></tr>
+<tr><td><code>instructions</code></td><td>下发给客户端的指令（如抓诊断）</td></tr>
+</tbody></table>
+<h3>6.2 主要接口</h3>
+<table><thead><tr><th>方法</th><th>路径</th><th>说明</th></tr></thead><tbody>
+<tr><td>POST</td><td><code>/api/register</code></td><td>设备注册/激活（需激活码）</td></tr>
+<tr><td>GET</td><td><code>/api/latest</code></td><td>拉取 manifest（含灰度判定）</td></tr>
+<tr><td>POST</td><td><code>/api/slot/claim</code> <code>/release</code></td><td>下载槽位</td></tr>
+<tr><td>POST</td><td><code>/api/report</code></td><td>上报（applied / game_ok / game_crash / uninstalled …）</td></tr>
+<tr><td>GET</td><td><code>/api/compat</code></td><td>显卡兼容性聚合</td></tr>
+<tr><td>POST</td><td><code>/api/auth/login</code></td><td>后台登录</td></tr>
+<tr><td>GET/POST</td><td><code>/api/admin/*</code></td><td>设备、版本、激活码、账号、清理</td></tr>
+<tr><td>POST</td><td>`/api/admin/upload/client</td><td>payload`</td><td>发布版本（自动重建 manifest）</td></tr>
+</tbody></table>
+<h3>6.3 权限模型</h3>
+<table><thead><tr><th>角色</th><th>能力</th></tr></thead><tbody>
+<tr><td>维护员（maintainer）</td><td>只读：设备、上报、兼容性</td></tr>
+<tr><td>管理员（admin）</td><td>发布版本、生成激活码、删除设备</td></tr>
+<tr><td>超级管理员（super）</td><td>清理数据、剪枝版本、账号管理</td></tr>
+</tbody></table>
+<hr>
+<h2>7. 安全设计</h2>
+<ul>
+<li>文件分发需要 <code>X-Device-Id</code> + <code>X-Device-Token</code>，链接外泄不可直接下载</li>
+<li>写接口需 <code>X-Admin-Token</code> 或后台会话；无凭证返回 401</li>
+<li>密码 PBKDF2-SHA256（20 万次）存储；会话 token 有效期可控，前端 401 自动回登录页</li>
+<li>激活码一码一机，绑定硬件指纹，后台可解绑迁移</li>
+<li>调试环境只读保护（<code>GTA6_READONLY_FILES=1</code>），禁止删除共享版本文件</li>
+<li>待办：GPL-3.0 组件的 LICENSE 与源码获取说明；Windows 代码签名</li>
+</ul>
+<hr>
+<h2>8. 部署与运维</h2>
+<table><thead><tr><th>项</th><th>线上</th><th>调试</th></tr></thead><tbody>
+<tr><td>目录</td><td><code>/opt/gta6</code></td><td><code>/opt/gta6-staging</code></td></tr>
+<tr><td>服务</td><td><code>gta6.service</code>（8767）</td><td><code>gta6-staging.service</code>（8768）</td></tr>
+<tr><td>数据</td><td>独立 SQLite</td><td>独立 SQLite</td></tr>
+<tr><td>文件</td><td>独立目录</td><td>硬链接复用 + 只读保护</td></tr>
+<tr><td>部署</td><td><code>tools/deploy-server.ps1</code></td><td><code>tools/deploy-staging.ps1</code></td></tr>
+</tbody></table>
+<p><strong>发布流程</strong>：改代码 → 发调试 → 后台验证 → 发线上 → 后台点「全员」rollout。</p>
+<p><strong>清理策略</strong>：服务端只保留最新版本 + 基线版本（<code>baseline.txt</code>），其余由 <code>prune</code> 删除，删前记事件。</p>
+<p><strong>备份</strong>：<code>tools/sync-backup.ps1</code> 把历史版本同步到本机 <code>D:\GTA6Box-backup</code>。</p>
+<hr>
+<h2>9. 可观测与排障</h2>
+<table><thead><tr><th>能力</th><th>说明</th></tr></thead><tbody>
+<tr><td>运行日志</td><td>客户端 <code>logs/app.log</code>，面板内可折叠查看、滚动</td></tr>
+<tr><td>上报事件</td><td>应用结果、启动成功/失败、卸载、诊断包</td></tr>
+<tr><td>兼容性表</td><td>按显卡型号聚合成功率，自动判定「可用 / 可疑」</td></tr>
+<tr><td>卸载统计</td><td>设备标记 <code>uninstalled_at</code>，后台显示总数与最近列表</td></tr>
+<tr><td>诊断包</td><td>后台下发指令，客户端上传硬件与日志摘要</td></tr>
+</tbody></table>
+<hr>
+<h2>10. 验收记录</h2>
+<h3>10.1 服务端与教程（21 项，全部通过）</h3>
+<table><thead><tr><th>检查项</th><th>结果</th></tr></thead><tbody>
+<tr><td>线上 / 调试健康检查</td><td>200 / 200</td></tr>
+<tr><td>manifest 客户端与运行环境同号</td><td>2026.12.06.0427</td></tr>
+<tr><td>manifest 可选文件</td><td>13 个</td></tr>
+<tr><td>写接口无 token</td><td>401</td></tr>
+<tr><td>后台概览、卸载统计、兼容性接口</td><td>可读</td></tr>
+<tr><td>只读保护</td><td>线上 false / 调试 true</td></tr>
+<tr><td>官网、教程、配图、安装包</td><td>200</td></tr>
+</tbody></table>
+<h3>10.2 客户端（13 项，全部通过）</h3>
+<table><thead><tr><th>检查项</th><th>结果</th></tr></thead><tbody>
+<tr><td>生成激活码并激活</td><td>成功（一码一机）</td></tr>
+<tr><td>增量拉取</td><td>完成，24,775 KB</td></tr>
+<tr><td>首装耗时</td><td>60 秒</td></tr>
+<tr><td>版本指针 / 版本目录</td><td>写入正确</td></tr>
+<tr><td>补丁版 darner 在包内</td><td>是</td></tr>
+<tr><td>启动脚本路径无关、语法正确</td><td>是</td></tr>
+<tr><td>必需文件体积</td><td>24.2 MB</td></tr>
+<tr><td>卸载上报入库</td><td>计数 +1</td></tr>
+</tbody></table>
+<p>&gt; 说明：DLSS 组件为可选文件，命令行拉取不会触发后台补全；GUI 常驻时自动补齐。此为设计行为，非缺陷。</p>
+<h3>10.3 复现方式</h3>
+<pre><code>D:\Apps\GTA6Box\tools\verify-all.ps1      # 服务端 + 教程
+D:\Apps\GTA6Box\tools\verify-client.ps1   # 客户端全新目录流程</code></pre>
+<p>结果同时落盘为 <code>E:\verify-server.json</code> 与 <code>E:\verify-client.json</code>。</p>
+<hr>
+<h2>11. 已知限制与路线</h2>
+<table><thead><tr><th>优先级</th><th>事项</th><th>说明</th></tr></thead><tbody>
+<tr><td>高</td><td>真实硬件矩阵</td><td>目前仅一台 NVIDIA 显卡跑通启动；AMD / Intel / 旧驱动待覆盖</td></tr>
+<tr><td>高</td><td>代码签名</td><td>未签名触发 SmartScreen，影响安装转化</td></tr>
+<tr><td>中</td><td>GPL 合规</td><td>随包附 LICENSE 与源码地址</td></tr>
+<tr><td>中</td><td>压测</td><td>1000 人并发下的槽位与带宽表现</td></tr>
+<tr><td>低</td><td>安装包同步</td><td>网盘/官网与线上版本保持一致</td></tr>
+</tbody></table>
+<hr>
+<h2>12. 附录</h2>
+<h3>12.1 目录结构（仓库）</h3>
+<pre><code>src/           客户端（Core / Client.Core / Client.App / Cli）
+server/        服务端（app.py / store.py / web/）
+site/          官网与教程
+tools/         部署、上传、备份、验收脚本
+docs/          本文档与 PPT</code></pre>
+<h3>12.2 常用命令</h3>
+<pre><code># 构建单文件客户端
+dotnet publish src/GTA6Box.Client.App/GTA6Box.Client.App.csproj -c Release -r win-x64 `
+  --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+
+# 发布运行环境
+tools\publish-remote.ps1 -PayloadDir D:\Apps\Darner-421
+
+# 上传客户端
+tools\upload.ps1 -Type client -Path dist\GTA6Box.exe -Version 2026.12.06.0427</code></pre>
+<h3>12.3 关键配置</h3>
+<table><thead><tr><th>变量</th><th>作用</th></tr></thead><tbody>
+<tr><td><code>GTA6_DATA_DIR</code></td><td>数据目录</td></tr>
+<tr><td><code>GTA6_FILES_DIR</code></td><td>版本文件目录</td></tr>
+<tr><td><code>GTA6_ADMIN_TOKEN</code></td><td>后台管理 token</td></tr>
+<tr><td><code>GTA6_READONLY_FILES</code></td><td>调试环境只读保护</td></tr>
+<tr><td><code>GTA6_RATE_KBPS</code></td><td>单槽限速</td></tr>
+</tbody></table>
+<hr>
+<p>*文档随版本更新，最新版本号见 manifest。*</p></div></body></html>

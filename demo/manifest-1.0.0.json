@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "latest": "1.0.0",
+  "min": null,
+  "rollout": "gray",
+  "revoked": [],
+  "total_bytes": 116311221,
+  "files": [
+    {
+      "path": "GTA6-Launch.vbs",
+      "size": 811,
+      "sha256": "526ac5c4075227d5b079a79c6bca783c4b4bfaf043ea81881a76d26281d8d96e",
+      "url": "GTA6-Launch.vbs"
+    },
+    {
+      "path": "VIctory-RTX/Get-AMD-FSR.cmd",
+      "size": 515,
+      "sha256": "f55dccc734058a56d71b4d401a3fa46c9d1f51c598426a56582aa17d91e3c9fa",
+      "url": "VIctory-RTX/Get-AMD-FSR.cmd"
+    },
+    {
+      "path": "VIctory-RTX/Get-D3D12.cmd",
+      "size": 630,
+      "sha256": "1b48639e3e8d13a1d518b5d02a7c98d75ca92919925ec9ab49a67ea3947192c6",
+      "url": "VIctory-RTX/Get-D3D12.cmd"
+    },
+    {
+      "path": "VIctory-RTX/Get-NVIDIA-DLSS.cmd",
+      "size": 531,
+      "sha256": "76257e043ebc7ba7787a4d798ac2345cfab9fde1cbb690b85b0c526b84c083af",
+      "url": "VIctory-RTX/Get-NVIDIA-DLSS.cmd"
+    },
+    {
+      "path": "VIctory-RTX/LICENSE",
+      "size": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "url": "VIctory-RTX/LICENSE"
+    },
+    {
+      "path": "VIctory-RTX/PLAY_FRAMEGEN.cmd",
+      "size": 1743,
+      "sha256": "f89701ab3a8b9e2916a237fd5a61ac0c339c8496cb153f032cd463e33320f4f8",
+      "url": "VIctory-RTX/PLAY_FRAMEGEN.cmd"
+    },
+    {
+      "path": "VIctory-RTX/darner-settings.txt",
+      "size": 610,
+      "sha256": "cab96d174d7f8c9cce54f6a86e4cdd3331f8d44ed6279c673da1950b2686101b",
+      "url": "VIctory-RTX/darner-settings.txt"
+    },
+    {
+      "path": "VIctory-RTX/scripts/get-amd-fsr.ps1",
+      "size": 3277,
+      "sha256": "a110d160c005be0f5461662e3f3916219c863aec2f2850eafeadaeb80aadcef4",
+      "url": "VIctory-RTX/scripts/get-amd-fsr.ps1"
+    },
+    {
+      "path": "VIctory-RTX/scripts/get-d3d12.ps1",
+      "size": 4212,
+      "sha256": "dd875c5fab7126f77c614ec21357817bda35be4a51a252ebc553de514c287241",
+      "url": "VIctory-RTX/scripts/get-d3d12.ps1"
+    },
+    {
+      "path": "VIctory-RTX/scripts/get-nvidia-sdks.ps1",
+      "size": 9650,
+      "sha256": "783cc06b92f80bddba60255d864a68526f44505df16b8ebb04a518e3b723a73a",
+      "url": "VIctory-RTX/scripts/get-nvidia-sdks.ps1"
+    },
+    {
+      "path": "VIctory-RTX/scripts/play-nvidia.ps1",
+      "size": 35480,
+      "sha256": "6a426f2852f56ea71391eed4f41d424bc159ca65dc87e229fe02db9584ccbc35",
+      "url": "VIctory-RTX/scripts/play-nvidia.ps1"
+    },
+    {
+      "path": "VIctory-RTX/scripts/preload-window.ps1",
+      "size": 23838,
+      "sha256": "e061ea8149203247bac09bc7ee7d89aeb3a51b783ea05d2a4ee51435ddc105f0",
+      "url": "VIctory-RTX/scripts/preload-window.ps1"
+    },
+    {
+      "path": "VIctory-RTX/target/release/D3D12/D3D12Core.dll",
+      "size": 3328032,
+      "sha256": "8a23d826b25b4329522ff451cb52b7f2b34d7f2913cfeb878371ce8bd765fe2d",
+      "url": "VIctory-RTX/target/release/D3D12/D3D12Core.dll"
+    },
+    {
+      "path": "VIctory-RTX/target/release/D3D12/microsoft-d3d12-license.txt",
+      "size": 13147,
+      "sha256": "5239850894610071566f7ecee0b751fde43c862032d92b99d7d0f596b3433ebd",
+      "url": "VIctory-RTX/target/release/D3D12/microsoft-d3d12-license.txt"
+    },
+    {
+      "path": "VIctory-RTX/target/release/darner.exe",
+      "size": 20893696,
+      "sha256": "e99924b159925d6c61676a056c018a64cca6b74a3d08da768a59607f31966332",
+      "url": "VIctory-RTX/target/release/darner.exe"
+    },
+    {
+      "path": "close-gta6.ps1",
+      "size": 1698,
+      "sha256": "fcf49d0985060ff18f8170bbb674f63dc303a709bad04a4d186dc5b1b5bdd192",
+      "url": "close-gta6.ps1"
+    },
+    {
+      "path": "darner.exe",
+      "size": 20893696,
+      "sha256": "e99924b159925d6c61676a056c018a64cca6b74a3d08da768a59607f31966332",
+      "url": "darner.exe"
+    },
+    {
+      "path": "extract-gta6.ps1",
+      "size": 8630,
+      "sha256": "cbcd81894f9b11fabc813122e5fbda4c3795400fdd55e89d512b4e688a3046e9",
+      "url": "extract-gta6.ps1"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/NVIDIA Nsight Graphics SDK License (Apache 2.0).txt",
+      "size": 11558,
+      "sha256": "44595e5ff02a0f1f0fae737e63ecb6fb70a3e9afac4e8878f9b083565013b893",
+      "url": "nvidia-sdk/Streamline/bin/x64/NVIDIA Nsight Graphics SDK License (Apache 2.0).txt"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/license.txt",
+      "size": 1591,
+      "sha256": "7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d",
+      "url": "nvidia-sdk/Streamline/bin/x64/license.txt"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/nis.license.txt",
+      "size": 1199,
+      "sha256": "f80ecfbce8a84a5b4c1c59dc5a9f0ee9cf5a989c9fba3a9486ee874f7595a454",
+      "url": "nvidia-sdk/Streamline/bin/x64/nis.license.txt"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/nvngx_dlss.dll",
+      "size": 59383920,
+      "sha256": "90f2f70d4d48978e0314900e85ef2e74dc79113c0a4e6b9841a1e50a1bf2b940",
+      "url": "nvidia-sdk/Streamline/bin/x64/nvngx_dlss.dll"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/nvngx_dlss.license.txt",
+      "size": 26727,
+      "sha256": "3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294",
+      "url": "nvidia-sdk/Streamline/bin/x64/nvngx_dlss.license.txt"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/nvngx_dlssg.dll",
+      "size": 8044656,
+      "sha256": "b49508de88b4c590a84f56128871d784cb87aaa2d32a0258f7786fffaf837fdc",
+      "url": "nvidia-sdk/Streamline/bin/x64/nvngx_dlssg.dll"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/reflex.license.txt",
+      "size": 20504,
+      "sha256": "ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe",
+      "url": "nvidia-sdk/Streamline/bin/x64/reflex.license.txt"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/sl.common.dll",
+      "size": 849536,
+      "sha256": "0ebd09bd8fe3ed12b08a40d38554ea7a63ae51d5fdecc4a60b9daf785d9bba4f",
+      "url": "nvidia-sdk/Streamline/bin/x64/sl.common.dll"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/sl.dlss.dll",
+      "size": 431232,
+      "sha256": "5217b86377b60a805c7ecc6e7fa31870c4458fdb5b499aa36eb93c0aaa75a4c6",
+      "url": "nvidia-sdk/Streamline/bin/x64/sl.dlss.dll"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/sl.dlss_g.dll",
+      "size": 832128,
+      "sha256": "281d7611a2f319a7f3590cd3e37937231e10a18fbe22b8712477c68d60fcca49",
+      "url": "nvidia-sdk/Streamline/bin/x64/sl.dlss_g.dll"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/sl.interposer.dll",
+      "size": 704640,
+      "sha256": "809fd5a595b52daa57288f7ac94843b28f06a7e8e99f3f5dea20cfd5fcec94d5",
+      "url": "nvidia-sdk/Streamline/bin/x64/sl.interposer.dll"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/sl.pcl.dll",
+      "size": 354944,
+      "sha256": "ce7f155b2d9406524d81e6b57df3672f2101caba22c5763c6f20448d62ddb873",
+      "url": "nvidia-sdk/Streamline/bin/x64/sl.pcl.dll"
+    },
+    {
+      "path": "nvidia-sdk/Streamline/bin/x64/sl.reflex.dll",
+      "size": 390272,
+      "sha256": "1f80e052cada9b2608fdd706ad0b2550b516ae3ade8fcb48569a86810c17ea3d",
+      "url": "nvidia-sdk/Streamline/bin/x64/sl.reflex.dll"
+    },
+    {
+      "path": "play.ps1",
+      "size": 2969,
+      "sha256": "af709b4c5952ff48abeee55c2da975545e3965c5f6f35f93801207b202687d5b",
+      "url": "play.ps1"
+    }
+  ],
+  "notes": null
+}

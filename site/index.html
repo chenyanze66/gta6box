@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GTA6Box - GTA6 PC 版启动器，自动更新</title>
+<link rel="icon" href="/gta6box/files/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/gta6box/files/favicon-32.png">
+<link rel="apple-touch-icon" href="/gta6box/files/apple-touch-icon.png">
+<meta name="theme-color" content="#f7f5f1">
+<meta name="description" content="GTA6Box 是个 GTA6 PC 版的启动器，有新版本会自己下好。不含游戏本体，游戏要自己准备。">
+<style>
+:root{
+  --bg:#f7f5f1; --card:#fffefb; --ink:#1f1b16; --ink-2:#4a443c; --muted:#6f665a;
+  --line:rgba(31,27,22,.10); --accent:#c2410c; --accent-soft:#fbe9df;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);
+  font:16px/1.7 "Noto Sans SC","Microsoft YaHei",-apple-system,"Segoe UI",sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:0 32px}
+a{color:var(--ink);text-decoration:none;border-bottom:1px solid transparent}
+a:hover{border-bottom-color:var(--accent)}
+h1,h2,h3{margin:0;letter-spacing:-.01em}
+p{margin:0}
+
+/* 顶栏：安静，只留一个操作 */
+header{position:sticky;top:0;z-index:10;background:rgba(247,245,241,.9);
+  backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header .inner{display:flex;align-items:center;gap:28px;height:60px}
+.logo{font-weight:700;font-size:16px;letter-spacing:.02em}
+.logo span{color:var(--accent)}
+header nav{margin-left:auto;display:flex;gap:24px;font-size:14px;color:var(--muted)}
+header nav a{color:var(--muted)}
+header nav a:hover{color:var(--ink)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  height:44px;padding:0 20px;border-radius:10px;border:1px solid transparent;
+  font-size:15px;font-weight:600;background:var(--ink);color:#fff;border-bottom:1px solid transparent}
+.btn:hover{background:#332c23;border-bottom-color:transparent}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.ghost:hover{background:#efece6;border-color:rgba(31,27,22,.18)}
+.btn.small{height:34px;padding:0 14px;font-size:13.5px;border-radius:8px}
+
+/* 首屏：文字在左，画面在右，只有这一张图 */
+.hero{padding:64px 0 8px}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.02fr);gap:56px;align-items:center}
+.hero h1{font-size:44px;line-height:1.18;font-weight:700}
+.hero .lead{margin-top:18px;font-size:17px;line-height:1.75;color:var(--ink-2);max-width:520px}
+.hero .cta{display:flex;gap:12px;margin-top:28px;flex-wrap:wrap}
+.hero .meta{margin-top:18px;font-size:13.5px;color:var(--muted)}
+.hero .meta a{color:var(--accent);border-bottom:1px solid rgba(194,65,12,.3)}
+.hero-art{position:relative}
+.hero-art img{display:block;width:100%;height:auto;border-radius:18px}
+.hero-art::after{content:"";position:absolute;inset:0;border-radius:18px;pointer-events:none;
+  background:linear-gradient(90deg,rgba(247,245,241,.92) 0%,rgba(247,245,241,0) 16%),
+             linear-gradient(0deg,rgba(247,245,241,.9) 0%,rgba(247,245,241,0) 13%)}
+
+/* 首屏下的引导行：一句话，不占一个按钮 */
+.lead-row{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;
+  padding:22px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+  margin-top:56px;font-size:14.5px;color:var(--muted)}
+.lead-row b{color:var(--ink);font-weight:600}
+.lead-row a{color:var(--accent);border-bottom:1px solid rgba(194,65,12,.3)}
+
+section{padding:72px 0}
+section + section{border-top:1px solid var(--line)}
+.kicker{font-size:13px;color:var(--muted);letter-spacing:.04em;margin-bottom:12px}
+h2{font-size:28px;line-height:1.3;font-weight:700}
+.sub{margin-top:10px;color:var(--muted);font-size:15.5px;max-width:620px}
+
+/* 定义式列表：不用卡片，用发丝线 */
+.rows{margin-top:36px;border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:minmax(180px,240px) 1fr;gap:24px;
+  padding:20px 0;border-bottom:1px solid var(--line)}
+.row dt{font-weight:600;font-size:15.5px}
+.row dd{margin:0;color:var(--ink-2);font-size:15.5px}
+
+/* 三步：数字带头，不用卡片 */
+.steps{margin-top:36px;display:grid;gap:0;border-top:1px solid var(--line)}
+.step{display:grid;grid-template-columns:56px 1fr;gap:20px;padding:22px 0;border-bottom:1px solid var(--line)}
+.step .n{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700;font-size:15px;padding-top:2px}
+.step h3{font-size:16.5px;font-weight:600}
+.step p{margin-top:6px;color:var(--ink-2);font-size:15px;max-width:620px}
+
+/* 提示 */
+.note{margin-top:28px;padding:16px 18px;border:1px solid var(--line);border-radius:12px;
+  background:var(--card);color:var(--ink-2);font-size:14.5px}
+.note b{color:var(--ink)}
+
+/* FAQ */
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:16px 18px;margin-top:12px}
+details summary{cursor:pointer;font-weight:600;font-size:15.5px;list-style:none}
+details summary::-webkit-details-marker{display:none}
+details summary::after{content:"+";float:right;color:var(--muted);font-weight:400}
+details[open] summary::after{content:"–"}
+details p{margin-top:12px;color:var(--ink-2);font-size:14.8px}
+details p + p{margin-top:8px}
+
+/* 页脚 */
+footer{border-top:1px solid var(--line);padding:32px 0 56px;color:var(--muted);font-size:13.5px}
+footer .row2{display:flex;gap:20px;flex-wrap:wrap;align-items:baseline}
+footer .row2 span.right{margin-left:auto}
+kbd{font-family:Consolas,"Cascadia Mono",monospace;font-size:13px;
+  border:1px solid var(--line);border-radius:6px;padding:1px 6px;background:var(--card)}
+
+@media (max-width:820px){
+  .wrap{padding:0 20px}
+  header nav{display:none}
+  .hero{padding:36px 0 4px}
+  .hero-grid{grid-template-columns:1fr;gap:28px}
+  .hero-art{order:-1}
+  .hero h1{font-size:30px}
+  .hero .lead{font-size:16px}
+  .hero .cta{flex-direction:column;align-items:stretch}
+  .hero .cta .btn{width:100%}
+  h2{font-size:23px}
+  section{padding:52px 0}
+  .row{grid-template-columns:1fr;gap:6px;padding:16px 0}
+  .step{grid-template-columns:40px 1fr;gap:12px}
+  .lead-row{margin-top:36px}
+}
+/* hero-v7：整幅背景图，左侧渐隐保证文字可读，底部融进页面底色 */
+.hero{position:relative;padding:96px 0 104px;isolation:isolate;
+  background:var(--bg) url(/gta6box/files/hero-bg.jpg) right center/cover no-repeat}
+.hero::before{content:"";position:absolute;inset:0;z-index:-1;
+  background:linear-gradient(90deg,
+    rgba(247,245,241,.98) 0%, rgba(247,245,241,.95) 30%,
+    rgba(247,245,241,.62) 48%, rgba(247,245,241,.12) 68%, rgba(247,245,241,0) 82%)}
+.hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:120px;z-index:-1;
+  background:linear-gradient(180deg,rgba(247,245,241,0),rgba(247,245,241,1))}
+.hero-inner{position:relative;z-index:1;max-width:1040px;margin:0 auto;padding:0 32px}
+.hero h1{font-size:44px;line-height:1.18;font-weight:700;max-width:560px}
+.hero .lead{margin-top:18px;font-size:17px;line-height:1.75;color:#3a342c;max-width:500px}
+.hero .cta{display:flex;gap:12px;margin-top:28px;flex-wrap:wrap}
+.hero .meta{margin-top:16px;font-size:13.5px;color:#5b5349;max-width:520px}
+.hero .meta a{color:var(--accent);border-bottom:1px solid rgba(194,65,12,.3)}
+@media (max-width:820px){
+  .hero{padding:56px 0 64px;background-image:url(/gta6box/files/hero-bg-mobile.jpg);
+    background-position:center 34%}
+  .hero::before{background:linear-gradient(180deg,
+    rgba(247,245,241,.86) 0%, rgba(247,245,241,.72) 45%, rgba(247,245,241,.92) 78%, rgba(247,245,241,1) 100%)}
+  .hero-inner{padding:0 20px}
+  .hero h1{font-size:30px}
+  .hero .cta{flex-direction:column;align-items:stretch}
+  .hero .cta .btn{width:100%}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap inner">
+  <div class="logo">GTA6<span>Box</span></div>
+  <nav>
+    <a href="#about">PC 版</a>
+    <a href="#how">自动更新</a>
+    <a href="#start">安装步骤</a>
+    <a href="#faq">常见问题</a>
+    <a href="guide">使用教程</a>
+  </nav>
+  <a class="btn small" href="/gta6box/files/GTA6Box.exe" download>下载</a>
+</div></header>
+
+<section class="hero">
+  <div class="wrap hero-inner">
+    <h1>主机锁 30 帧，<br>PC 版看你的显卡</h1>
+    <p class="lead">一个 GTA6 PC 版的启动器。装好以后不用管版本，有更新它会自己下，你只管点启动进游戏。</p>
+    <div class="cta">
+      <a class="btn" href="/gta6box/files/GTA6Box.exe" download>下载（68 MB）</a>
+      <a class="btn ghost" href="guide">看安装教程</a>
+    </div>
+    <p class="meta">支持 Windows 10 / 11 64 位 · 不含游戏本体</p>
+    <p class="meta">走网盘下：<a href="https://pan.quark.cn/s/894022eed5ff" target="_blank" rel="noopener">启动器</a> · <a href="https://pan.quark.cn/s/8e1522917325" target="_blank" rel="noopener">游戏本体</a></p>
+  </div>
+</section>
+
+<div class="wrap">
+  <div class="lead-row">
+    <b>第一次用？</b>
+    <span>从下载到进游戏，教程里每一步都有。</span>
+    <a href="guide">去看教程</a>
+  </div>
+</div>
+
+<section id="about"><div class="wrap">
+  <div class="kicker">PC 版</div>
+  <h2>PC 版和主机版有什么区别</h2>
+  <p class="sub">主机上的 30 帧锁和固定画质，在 PC 版都没有了，都可以自己调。</p>
+  <dl class="rows">
+    <div class="row"><dt>不锁帧</dt><dd>用 240Hz 显示器就能跑到 240，想要稳一点也可以自己设个上限。</dd></div>
+    <div class="row"><dt>帧生成</dt><dd>N 卡用 DLSS，A 卡用 FSR，最多能插到 6 倍帧。</dd></div>
+    <div class="row"><dt>画质能细调</dt><dd>内部分辨率、纹理、CAS 锐化这些都能单独调，不用只选个低中高预设。</dd></div>
+    <div class="row"><dt>鼠标原生支持</dt><dd>视角直接用鼠标控制，灵敏度可以调。</dd></div>
+    <div class="row"><dt>光追可以关</dt><dd>想要画质就开着，想要帧数就关掉，游戏里随时能切。</dd></div>
+    <div class="row"><dt>自动匹配设置</dt><dd>第一次运行会看一遍你的显卡、显存和显示器，先给你一套能跑得动的设置。</dd></div>
+  </dl>
+  <div class="note"><b>这里不提供游戏。</b>本站只负责启动器和更新，游戏本体得自己找。</div>
+</div></section>
+
+<section id="how"><div class="wrap">
+  <div class="kicker">自动更新</div>
+  <h2>更新不用你操心</h2>
+  <p class="sub">不用再去群文件里翻新版本，更新也不用重装。</p>
+  <dl class="rows">
+    <div class="row"><dt>只下变动的部分</dt><dd>每次更新只下有变动的文件，一般 20–70 MB，不用整个重下。</dd></div>
+    <div class="row"><dt>支持断点续传</dt><dd>断网或者关机都没事，下次打开从断的地方接着下。</dd></div>
+    <div class="row"><dt>每个文件都会校验</dt><dd>每个文件都要 SHA-256 校验对了才会切到新版本。</dd></div>
+    <div class="row"><dt>新版本有问题会退回</dt><dd>新版本如果连续两次启动失败，会自动退回到上一版。</dd></div>
+    <div class="row"><dt>人多时要排队</dt><dd>服务器同一时间只放行一台机器下载，忙的时候要排队，一般等几分钟，面板上能看到。</dd></div>
+    <div class="row"><dt>平时在托盘里</dt><dd>平时就待在托盘里，不会弹窗。双击图标打开面板，版本、下载进度和启动按钮都在里面。</dd></div>
+  </dl>
+</div></section>
+
+<section id="start"><div class="wrap">
+  <div class="kicker">安装</div>
+  <h2>安装就三步</h2>
+  <div class="steps">
+    <div class="step"><div class="n">01</div><div><h3>下载（68 MB）</h3><p>就一个 <kbd>GTA6Box.exe</kbd>，不用装。</p></div></div>
+    <div class="step"><div class="n">02</div><div><h3>双击运行</h3><p>它会自己装好、建好桌面快捷方式，然后弹出面板。</p></div></div>
+    <div class="step"><div class="n">03</div><div><h3>等它下完 24 MB，点启动</h3><p>第一次只用下必须的文件，一分钟左右。DLSS 组件会在后台慢慢下。</p></div></div>
+  </div>
+  <div class="note"><b>如果弹出「Windows 已保护你的电脑」，不用管。</b>这是因为软件没买代码签名证书，点「更多信息」再点「仍要运行」就行。</div>
+</div></section>
+
+<section id="faq"><div class="wrap">
+  <div class="kicker">常见问题</div>
+  <h2>装之前常问的几个问题</h2>
+
+  <details><summary>双击后没反应</summary>
+  <p>双击之后它就装好并缩到托盘里了，不会弹大窗口。双击桌面的「GTA6Box」，或者点托盘的「^」找到图标再双击。</p></details>
+
+  <details><summary>下载卡在 0%</summary>
+  <p>服务器同一时间只放行一台机器下载，人多的时候要排队，面板上会显示「排队中」。中途断了下次接着来，之前等的不算白等。</p>
+  <p>等不及的话可以从<a href="https://pan.quark.cn/s/894022eed5ff" target="_blank" rel="noopener">网盘</a>下安装包，装好后一样能自动更新。</p></details>
+
+  <details><summary>提示「Windows 已保护你的电脑」</summary>
+  <p>因为这个软件没有代码签名，所以 Windows 会拦一下。点「更多信息」，再点「仍要运行」。</p></details>
+
+  <details><summary>游戏本体在哪</summary>
+  <p>这里不提供游戏本体。去群公告或者<a href="https://pan.quark.cn/s/8e1522917325" target="_blank" rel="noopener">网盘</a>下载，解压后在客户端里点「选游戏目录」，选中解压出来的文件夹。</p></details>
+
+  <details><summary>还没解压</summary>
+  <p>客户端会先找解压好的文件夹，找不到再找压缩包。找到压缩包的话会多一个「解压游戏本体」按钮，需要大约 225 GB 空间。解压并且校验都通过之后才会删掉压缩包。</p></details>
+
+  <details><summary>怎么卸载</summary>
+  <p>右键托盘图标，点「卸载」。开机自启和桌面快捷方式会一起删掉，已下载的文件会问你要不要保留。</p></details>
+
+  <details><summary>更新完开不起来</summary>
+  <p>连续两次启动失败的话会自动退回上一版。如果还是不行，在面板里点「打开日志」，把最后几行发到群里。</p></details>
+</div></section>
+
+<footer><div class="wrap row2">
+  <span>GTA6Box · GTA6 PC 版启动器</span>
+  <span>不含游戏本体</span>
+  <span class="right">反馈渠道见群公告</span>
+</div></footer>
+
+</body>
+</html>
