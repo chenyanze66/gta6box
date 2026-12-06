@@ -479,7 +479,8 @@ public sealed class MainForm : GlassForm
         if (_progressActive)
         {
             _progressActive = false;
-            try { RefreshStatus(Shell.ReadLast(_root)); } catch { }
+            try { RefreshStatus(Shell.ReadLast(_root)); }
+            catch (Exception ex) { try { Shell.Log(_root, "刷新状态失败: " + ex.Message); } catch { } }
         }
         if (_stateLine is not null) _stateLine.Invalidate();
     }

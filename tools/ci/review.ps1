@@ -97,6 +97,10 @@ try {
         -Headers @{ Authorization = ('Bearer ' + $key) } -ContentType 'application/json; charset=utf-8' `
         -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600 -UseBasicParsing
     # PowerShell 5.1 默认按 Latin-1 解 JSON，这里强制用 UTF-8，避免中文乱码
+    if ($wr.Headers['X-Mock-Server'] -and $env:GTA6_ALLOW_MOCK -ne '1') {
+        Write-Host '[review] 检测到假评审服务（X-Mock-Server），生产路径拒绝使用'
+        exit 4
+    }
     $rawBytes = $wr.RawContentStream.ToArray()
     $rawText = [Text.Encoding]::UTF8.GetString($rawBytes)
     $resp = $rawText | ConvertFrom-Json
@@ -117,7 +121,8 @@ if ($usage) { Write-Host ('[review] token：入 ' + $usage.prompt_tokens + ' / �
 
 $p1 = ([regex]::Matches($text, '(?m)^\|\s*P1\s*\|')).Count
 $p2 = ([regex]::Matches($text, '(?m)^\|\s*P2\s*\|')).Count
-$probe = $text.TrimStart([char]0xFEFF, ' ', [char]9, [char]13, [char]10)
+$trimChars = [char[]]@(0xFEFF, 0x20, 0x09, 0x0D, 0x0A)
+$probe = $text.TrimStart($trimChars)
 $hasHeader = $probe.StartsWith('# 代码评审报告')
 
 Write-Host ('[review] P1=' + $p1 + '  P2=' + $p2)

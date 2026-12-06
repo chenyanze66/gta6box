@@ -1,7 +1,17 @@
 #!/bin/sh
 # 分支保护：禁止直接 push 到 test / release。
-# 门禁（gate.ps1）通过时会设置 GTA6_CI_APPROVED=1，允许它推送。
-if [ "$GTA6_CI_APPROVED" = "1" ]; then exit 0; fi
+# 门禁 gate.ps1 会在推送前写一个一次性令牌 .git/gate-approved（含时间戳），
+# 钩子校验令牌新鲜度（120 秒内）并立即删除，用完即失效。
+guard="$(git rev-parse --git-dir)/gate-approved"
+if [ -f "$guard" ]; then
+  ts=$(cut -d'|' -f1 "$guard" 2>/dev/null)
+  now=$(date +%s)
+  if [ -n "$ts" ] && [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -lt 120 ]; then
+    rm -f "$guard"
+    exit 0
+  fi
+  rm -f "$guard"
+fi
 while read local_ref local_sha remote_ref remote_sha; do
     case "$remote_ref" in
         refs/heads/test|refs/heads/release)

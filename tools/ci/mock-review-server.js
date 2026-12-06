@@ -10,7 +10,7 @@ const makeReport = (withP1) => [
   '## 代码评审要求审查',
   '1. **提交行数检查**：通过',
   '',
-  '## 评审日期：2026-12-07 08:00',
+  '## 评审日期：' + new Date().toISOString().slice(0, 16).replace('T', ' '),
   '',
   '## 当前模型：mock-reviewer',
   '',
@@ -40,7 +40,7 @@ http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'X-Mock-Server': 'true' });
     res.end(JSON.stringify({
       choices: [{ message: { content: makeReport(mode === 'p1') } }],
       usage: { prompt_tokens: 1234, completion_tokens: 321 },

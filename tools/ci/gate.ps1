@@ -1,8 +1,4 @@
 ﻿# 门禁：dev → test 自动合并；test → release 需人工确认。
-# 用法：
-#   tools\ci\gate.ps1                 # 跑流水线 + 评审，通过后把 dev 合并进 test
-#   tools\ci\gate.ps1 -NoMerge        # 只跑检查，不合并
-#   tools\ci\gate.ps1 -Promote        # 把 test 合并进 release（需 -ConfirmRelease）
 param(
     [string]$Repo = 'D:\Apps\GTA6Box',
     [string]$From = 'dev',
@@ -15,18 +11,37 @@ param(
 $ErrorActionPreference = 'Stop'
 Push-Location $Repo
 
+# 门禁专属推送：写一次性令牌，钩子校验后立即删除，不依赖任何全局环境变量
+function Invoke-GatePush([string[]]$Refs) {
+    $guard = Join-Path $Repo '.git\gate-approved'
+    $epoch = [DateTimeOffset]::Now.ToUnixTimeSeconds()
+    Set-Content -Path $guard -Value ($epoch.ToString() + '|' + [guid]::NewGuid().ToString('N')) -Encoding ASCII -NoNewline
+    try {
+        & git push origin @Refs
+        if ($LASTEXITCODE -ne 0) { throw ('git push 失败，退出码 ' + $LASTEXITCODE) }
+    } finally {
+        Remove-Item $guard -Force -ErrorAction SilentlyContinue
+    }
+}
+
 if ($Promote) {
     if (-not $ConfirmRelease) { Write-Host '发布合并必须人工确认：加 -ConfirmRelease'; Pop-Location; exit 2 }
     git checkout release
     git merge --no-ff test -m ('release: 合入 test（' + (Get-Date -Format 'yyyy-MM-dd HH:mm') + '）')
-    if ($Push) {
-    $env:GTA6_CI_APPROVED = '1'
-    git push origin release
-}
+    if ($Push) { Invoke-GatePush @('release') }
     Pop-Location
     Write-Host '[gate] 已合并 test → release'
     exit 0
 }
+
+# 没有可合入的提交就别跑评审：否则 diff 为空会假通过
+$aheadCount = [int](git rev-list --count ($To + '..' + $From))
+if ($aheadCount -eq 0) {
+    Write-Host ('[gate] ' + $From + ' 没有领先 ' + $To + ' 的提交，无需合并')
+    Pop-Location
+    exit 0
+}
+Write-Host ('[gate] 待合入 ' + $aheadCount + ' 个提交：' + $From + ' → ' + $To)
 
 Write-Host '=== 1/3 构建 ==='
 & (Join-Path $Repo 'tools\ci\build.ps1') -Repo $Repo
@@ -37,8 +52,8 @@ Write-Host '=== 2/3 冒烟 ==='
 if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 冒烟失败，终止'; Pop-Location; exit 1 }
 
 Write-Host '=== 3/3 AI 复检 ==='
-# 评审方向说明：本次要合入的是 $From 相对 $To 的新提交，
-# 所以 diff 用 $To...$From。不要改成 From→To，那样在 dev 领先时差异为空，评审会假通过。
+# 评审方向：要合入的是 $From 相对 $To 的新提交，所以 diff 用 $To...$From。
+# 不要改成 From→To：那样在 dev 领先时差异为空，评审会假通过。
 $reviewArgs = @{ Repo = $Repo; Base = $To; Head = $From }
 if ($env:GTA6_CI_SKIP_REVIEW -eq '1') {
     Write-Host '[gate] GTA6_CI_SKIP_REVIEW=1，本次跳过 AI 复检（仅本地演练）'
@@ -53,9 +68,6 @@ if ($NoMerge) { Write-Host '[gate] 检查全部通过（未合并）'; Pop-Locat
 
 git checkout $To
 git merge --no-ff $From -m ('merge: ' + $From + ' → ' + $To + '（流水线+AI复检通过 ' + (Get-Date -Format 'yyyy-MM-dd HH:mm') + '）')
-if ($Push) {
-    $env:GTA6_CI_APPROVED = '1'
-    git push origin $To
-}
+if ($Push) { Invoke-GatePush @($To) }
 Pop-Location
 Write-Host ('[gate] 已合并 ' + $From + ' → ' + $To)

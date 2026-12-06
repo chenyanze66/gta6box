@@ -1,10 +1,10 @@
-﻿# 守夜人：每隔 N 秒检查 origin/dev 是否领先 origin/test，领先就跑门禁并合并。
-# 用法：tools\ci\watch.ps1            （前台跑）
-#       tools\ci\install-task.ps1     （注册成登录自启，后台跑）
+﻿# 守夜人：检查 origin/dev 是否领先 origin/test，领先就跑门禁。
+# 默认只检查不推送；确认要自动合并推送时加 -EnablePush。
 param(
     [string]$Repo = '',
-    [int]$IntervalSec = 60
-    ,[switch]$Once
+    [int]$IntervalSec = 60,
+    [switch]$EnablePush,
+    [switch]$Once
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Repo) { $Repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent }
@@ -16,7 +16,10 @@ function Say([string]$m) {
     Add-Content -Path $log -Value $line -Encoding UTF8
     Write-Host $line
 }
-Say ('守夜人启动，每 ' + $IntervalSec + ' 秒检查一次')
+function Backoff([int]$streak) {
+    return [int][Math]::Min(600, $IntervalSec * [Math]::Pow(2, [Math]::Min($streak, 4)))
+}
+Say ('守夜人启动，每 ' + $IntervalSec + ' 秒检查一次，推送=' + $EnablePush)
 $rc = 0
 $failStreak = 0
 while ($true) {
@@ -25,31 +28,36 @@ while ($true) {
         Push-Location $Repo
         git fetch origin --quiet 2>$null
         $fetchRc = $LASTEXITCODE
+        $ahead = @()
+        $revRc = 0
+        if ($fetchRc -eq 0) {
+            $ahead = @(git rev-list 'origin/test..origin/dev' 2>$null)
+            $revRc = $LASTEXITCODE
+        }
+        Pop-Location
         if ($fetchRc -ne 0) {
-            Pop-Location
             $failStreak++
             Say ('git fetch 失败（退出码 ' + $fetchRc + '），第 ' + $failStreak + ' 次')
-            $sleep = [Math]::Min(600, $IntervalSec * [Math]::Pow(2, [Math]::Min($failStreak, 4)))
-            Start-Sleep -Seconds $sleep
-            continue
-        }
-        $ahead = @(git rev-list 'origin/test..origin/dev' 2>$null)
-        $revRc = $LASTEXITCODE
-        Pop-Location
-        if ($revRc -ne 0) {
+            $sleep = Backoff $failStreak
+        } elseif ($revRc -ne 0) {
             $failStreak++
             Say ('git rev-list 失败（退出码 ' + $revRc + '），第 ' + $failStreak + ' 次')
-            $sleep = [Math]::Min(600, $IntervalSec * [Math]::Pow(2, [Math]::Min($failStreak, 4)))
+            $sleep = Backoff $failStreak
         } elseif ($ahead.Count -eq 0) {
-            if ($Once) { Say '没有待合并的提交'; exit 0 }
             $failStreak = 0
+            if ($Once) { Say '没有待合并的提交'; exit 0 }
         } else {
-            Say ('发现 dev 领先 test ' + $ahead.Count + ' 个提交，开始跑门禁')
-            $ErrorActionPreference = 'Continue'
-            $gateScript = Join-Path $Repo 'tools\ci\gate.ps1'
-            $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript -Repo $Repo -Push 2>&1
-            $rc = $LASTEXITCODE
-            $ErrorActionPreference = 'Stop'
+            Say ('发现 dev 领先 test ' + $ahead.Count + ' 个提交，开始跑门禁（推送=' + $EnablePush + '）')
+            $gateArgs = @{ Repo = $Repo; NoMerge = (-not $EnablePush); Push = $EnablePush }
+            $saved = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $gateScript = Join-Path $Repo 'tools\ci\gate.ps1'
+                $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript @gateArgs 2>&1
+                $rc = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $saved
+            }
             foreach ($outLine in $out) { Add-Content -Path $log -Value ('        ' + $outLine) -Encoding UTF8 }
             Say ('门禁退出码 ' + $rc)
             if ($rc -eq 0) { $failStreak = 0 } else { $failStreak++ }
@@ -60,5 +68,5 @@ while ($true) {
             }
         }
     } catch { Say ('异常: ' + $_.Exception.Message); $failStreak++ }
-    Start-Sleep -Seconds $sleep
+    Start-Sleep -Seconds ([int]$sleep)
 }
