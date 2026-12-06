@@ -98,8 +98,10 @@ try {
         -Headers @{ Authorization = ('Bearer ' + $key) } -ContentType 'application/json; charset=utf-8' `
         -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600 -UseBasicParsing
     # PowerShell 5.1 默认按 Latin-1 解 JSON，这里强制用 UTF-8，避免中文乱码
-    if ($wr.Headers['X-Mock-Server'] -and $env:GTA6_ALLOW_MOCK -ne '1') {
-        Write-Host '[review] 检测到假评审服务（X-Mock-Server），生产路径拒绝使用'
+    $isLocal = $baseUrl -match '://(127\.0\.0\.1|localhost)(:\d+)?'
+    $flagged = [bool]$wr.Headers['X-Mock-Server']
+    if (($isLocal -or $flagged) -and -not $AllowMock) {
+        Write-Host '[review] 目标是本地地址或响应标记为假评审服务，生产路径拒绝使用（自测请加 -AllowMock）'
         exit 4
     }
     $rawBytes = $wr.RawContentStream.ToArray()

@@ -9,6 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Repo) { $Repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent }
+if ($Repo -match '[&^%!]') { throw ('仓库路径含不安全字符: ' + $Repo) }
 $logDir = Join-Path $Repo 'reports\ci'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir 'watch.log'

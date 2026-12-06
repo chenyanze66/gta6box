@@ -474,8 +474,7 @@ public sealed class MainForm : GlassForm
     private void EndProgress()
     {
         if (_progressBar is not null) _progressBar.Visible = false;
-        if (_progressText is not null) _progressText.Visible = false;
-        _progressText.Text = "";
+        if (_progressText is not null) { _progressText.Visible = false; _progressText.Text = ""; }
         if (_progressActive)
         {
             _progressActive = false;

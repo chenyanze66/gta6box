@@ -42,8 +42,11 @@ if ($Promote) {
 }
 
 # 没有可合入的提交就别跑评审：否则 diff 为空会假通过
+$savedEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $aheadRaw = @(git rev-list --count ($To + '..' + $From) 2>$null)
 $countRc = $LASTEXITCODE
+$ErrorActionPreference = $savedEap
 if ($countRc -ne 0 -or $aheadRaw.Count -eq 0) {
     Write-Host ('[gate] git rev-list 失败（退出码 ' + $countRc + '，检查分支 ' + $To + '/' + $From + ' 是否存在）')
     Pop-Location
