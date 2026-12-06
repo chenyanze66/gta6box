@@ -29,6 +29,7 @@ public sealed class MainForm : GlassForm
     private GlassCard? _logCard;
     private Label? _stateLine;
     private bool _progressActive;
+    private bool _progressPaused;   // EndProgress 期间暂停刷新，避免重入
     private Panel? _detailsPanel;
     private LinkLabel? _detailsLink;
     private Label? _versionFoot;
@@ -423,6 +424,7 @@ public sealed class MainForm : GlassForm
     /// <summary>读 data/progress.json，显示实时下载进度；15 秒没更新就当没在跑。</summary>
     private void RefreshProgress()
     {
+        if (_progressPaused) return;
         if (_progressBar is null || _progressText is null) return;
         try
         {
