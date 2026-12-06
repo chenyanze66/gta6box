@@ -92,7 +92,7 @@ $body = @{
         @{ role = 'system'; content = $system },
         @{ role = 'user'; content = $userText }
     )
-    temperature = 0.1
+    temperature = 0
     stream = $false
 } | ConvertTo-Json -Depth 6 -Compress
 

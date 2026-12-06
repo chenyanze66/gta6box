@@ -480,8 +480,11 @@ public sealed class MainForm : GlassForm
         if (_progressActive)
         {
             _progressActive = false;
+            // 暂停标志：EndProgress → RefreshStatus 期间定时器若再次触发 RefreshProgress，直接返回
+            _progressPaused = true;
             try { RefreshStatus(Shell.ReadLast(_root)); }
             catch (Exception ex) { try { Shell.Log(_root, "刷新状态失败: " + ex.Message); } catch { } }
+        finally { _progressPaused = false; }
         }
         if (_stateLine is not null) _stateLine.Invalidate();
     }
