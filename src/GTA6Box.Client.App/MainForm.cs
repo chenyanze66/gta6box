@@ -454,11 +454,12 @@ public sealed class MainForm : GlassForm
             // 只在状态行还是「排队/重试/空」时才接管，避免覆盖更精确的状态
             var curText = _stateLine?.Text ?? "";
             // 只接管「空 / 排队中 / 等待重试」这三类过期文案；失败态等精确信息一律不覆盖
-if (curText.Length == 0 || curText.StartsWith("排队") || curText.StartsWith("等待重试"))
+            if (curText.Length == 0 || curText.StartsWith("排队") || curText.StartsWith("等待重试"))
             {
+                // 接管状态行时，版本号也一并清空，保持两行一致
                 if (_stateLine is not null) _stateLine.Text = "正在更新运行环境";
+                if (_stateVer is not null) _stateVer.Text = "";
             }
-            if (_stateVer is not null) _stateVer.Text = "";
             _progressBar.Value = Math.Clamp(pct, 0, 100);
             var label = phase switch
             {
