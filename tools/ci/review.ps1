@@ -4,10 +4,29 @@ param(
     [string]$Repo = 'D:\Apps\GTA6Box',
     [string]$Base = 'dev',
     [string]$Head = 'HEAD',
-    [switch]$AllowMissingKey
+    [switch]$AllowMissingKey,
+    [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
+function Test-Report([string]$text) {
+    $p1 = ([regex]::Matches($text, '(?m)^\|\s*P1\s*\|')).Count
+    $p2 = ([regex]::Matches($text, '(?m)^\|\s*P2\s*\|')).Count
+    $ok = $text.TrimStart().StartsWith('# 代码评审报告')
+    return @{ P1 = $p1; P2 = $p2; Ok = $ok }
+}
+
+if ($SelfTest) {
+    $clean = "# 代码评审报告" + [char]10 + "## 问题列表：" + [char]10 + "| 级别 | 文件名 | 代码片段 | 风险点/建议内容 |" + [char]10 + "|------|--------|----------|----------------|" + [char]10 + "| P4 | a.cs | 第1行 | 命名建议 |"
+    $bad   = "# 代码评审报告" + [char]10 + "## 问题列表：" + [char]10 + "| 级别 | 文件名 | 代码片段 | 风险点/建议内容 |" + [char]10 + "|------|--------|----------|----------------|" + [char]10 + "| P1 | b.cs | 第9行 | 空引用崩溃 |"
+    $a = Test-Report $clean
+    $b = Test-Report $bad
+    Write-Host ('[selftest] 干净报告 P1=' + $a.P1 + ' P2=' + $a.P2 + ' 格式=' + $a.Ok)
+    Write-Host ('[selftest] 坏报告   P1=' + $b.P1 + ' P2=' + $b.P2 + ' 格式=' + $b.Ok)
+    if ($a.P1 -eq 0 -and $a.P2 -eq 0 -and $a.Ok -and $b.P1 -eq 1) { Write-Host '[selftest] 通过'; exit 0 }
+    Write-Host '[selftest] 失败'; exit 1
+}
 
 $key = $env:DEEPSEEK_API_KEY
 if (-not $key) {

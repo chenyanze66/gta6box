@@ -34,7 +34,12 @@ Write-Host '=== 2/3 冒烟 ==='
 if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 冒烟失败，终止'; Pop-Location; exit 1 }
 
 Write-Host '=== 3/3 AI 复检 ==='
-& (Join-Path $Repo 'tools\ci\review.ps1') -Repo $Repo -Base $From -Head $To
+$reviewArgs = @{ Repo = $Repo; Base = $From; Head = $To }
+if ($env:GTA6_CI_SKIP_REVIEW -eq '1') {
+    Write-Host '[gate] GTA6_CI_SKIP_REVIEW=1，本次跳过 AI 复检（仅本地演练）'
+    $reviewArgs['AllowMissingKey'] = $true
+}
+& (Join-Path $Repo 'tools\ci\review.ps1') @reviewArgs
 $rc = $LASTEXITCODE
 if ($rc -eq 3) { Write-Host '[gate] AI 复检不通过（P1/P2），不合并'; Pop-Location; exit 3 }
 if ($rc -eq 4) { Write-Host '[gate] AI 复检不可用，不合并'; Pop-Location; exit 4 }
