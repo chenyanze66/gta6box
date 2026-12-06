@@ -7,7 +7,8 @@ param(
     [switch]$AllowMissingKey,
     [switch]$SelfTest,
     [switch]$AllowMock,
-    [ValidateSet('full','product')][string]$Scope = 'full'
+    [ValidateSet('full','product')][string]$Scope = 'full',
+    [ValidateSet('strict','severity')][string]$Policy = 'strict'
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
@@ -80,7 +81,19 @@ $user += ('## 待评审的 git diff（' + $Base + '...' + $Head + '，' + $headS
 $user += '```diff'
 $user += $diff
 $user += '```'
-$userText = $user -join "`n"
+if ($Policy -eq 'severity') {
+    $user += ''
+    $user += '## 本项目级别约定（覆盖技能默认定义）'
+    $user += 'P1 仅用于：崩溃、数据丢失、安全漏洞、协议/兼容性破坏。'
+    $user += 'P2 仅用于：功能错误但不崩溃、日志/状态错误导致误判、资源泄漏。'
+    $user += '风格、命名、注释、防御性建议、可读性一律 P3/P4。'
+    $user += ''
+    $user += '## 定级证据要求'
+    $user += '定 P1 必须能给出可验证的证据：编译错误、可直接推导的空引用调用链、或已存在的失败测试。'
+    $user += '仅凭“可能/如果/疑似”推断的问题，一律标为“需验证”并定 P3，不要定 P1/P2。'
+    $user += '不要把格式、缩进、括号风格当作 P1/P2。'
+}
+$userText = $user -join [string][char]10
 
 $promptFile = Join-Path $Repo 'tools\ci\review-prompt.md'
 if (-not (Test-Path $promptFile)) { Write-Host '[review] 找不到 review-prompt.md'; exit 4 }
