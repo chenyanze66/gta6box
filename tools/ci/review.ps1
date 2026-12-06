@@ -30,6 +30,11 @@ if ($SelfTest) {
 
 $key = $env:DEEPSEEK_API_KEY
 if (-not $key) {
+    # 也可以把 key 放在这个文件里（不进仓库），省得每次配环境变量
+    $keyFile = Join-Path $Repo '.secrets\deepseek.key'
+    if (Test-Path $keyFile) { $key = ([IO.File]::ReadAllText($keyFile)).Trim() }
+}
+if (-not $key) {
     if ($AllowMissingKey) { Write-Host '[review] 没有 DEEPSEEK_API_KEY，跳过（仅本地演练）'; exit 0 }
     Write-Host '[review] 缺少 DEEPSEEK_API_KEY，无法评审 → 按失败处理'
     exit 4

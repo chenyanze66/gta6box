@@ -15,6 +15,7 @@ server/logs/
 *.db-shm
 
 # 密钥与配置
+.secrets/
 .env
 server/.env
 *.pem
