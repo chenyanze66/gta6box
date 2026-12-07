@@ -363,7 +363,10 @@ public sealed class MainForm : GlassForm
         _version.Text = (paths.ReadCurrent() ?? "(未安装)") +
                         (paths.ReadPrev() is { } prev ? "   上一版 " + prev : "");
         var curPayload = paths.ReadCurrent();
-        if (curPayload is null) SetStatus(StatusKind.Downloading, "正在下载运行环境", null);
+        // 状态机：排队 / 失败 / 下载中 / 就绪，四种来源明确，不再靠文案判断
+        if (record?.Status == "queued") SetStatus(StatusKind.Queued, "排队中", null);
+        else if (record?.Status is "error" or "failed") SetStatus(StatusKind.Failed, "更新失败，可重试", null);
+        else if (curPayload is null) SetStatus(StatusKind.Downloading, "正在下载运行环境", null);
         else SetStatus(StatusKind.Ready, "运行环境已就绪", curPayload);
         if (_versionFoot is not null)
         {
