@@ -2,6 +2,8 @@
 # 用法: tools\release.ps1 -PayloadDir D:\Apps\Larp-payload
 param(
     [Parameter(Mandatory)][string]$PayloadDir,
+    # 可选：AMD 显卡用的运行环境目录
+    [string]$PayloadDirAmd,
     [string]$Version = (Get-Date).ToString('yyyy.MM.dd.HHmm'),
     [string]$Server = 'https://chuanpiao.ltd/gta6',
     [string]$AdminBase = 'https://chuanpiao.ltd/gta6-ops-k7m3x9',
@@ -57,6 +59,18 @@ $j2 = $r2 | ConvertFrom-Json
 if (-not $j2.ok) { throw ('客户端上传失败: ' + $r2) }
 Write-Host ('     ' + [math]::Round($j2.size/1MB,1) + ' MB，已通知 ' + $j2.kicked + ' 台设备')
 
+if ($PayloadDirAmd) {
+    Write-Host '[4.5/6] 打包并上传 AMD 运行环境'
+    $zipAmd = Join-Path $env:TEMP ('payload-amd-' + $Version + '.zip')
+    if (Test-Path $zipAmd) { Remove-Item $zipAmd -Force }
+    Push-Location $PayloadDirAmd
+    & 'C:\Program Files\7-Zip\7z.exe' a -tzip -mx=1 $zipAmd '*' -r | Out-Null
+    Pop-Location
+    $rAmd = curl.exe -sS --max-time 900 -X POST -H ('X-Admin-Token: ' + $tok) -H 'Content-Type: application/octet-stream' --data-binary ('@' + $zipAmd) ($AdminBase + '/api/admin/upload/payload-archive?version=' + $Version + '&variant=amd')
+    $jAmd = $rAmd | ConvertFrom-Json
+    if (-not $jAmd.ok) { throw ('AMD 运行环境上传失败: ' + $rAmd) }
+    Write-Host ('     ' + $jAmd.files + ' 文件, zip ' + [math]::Round($jAmd.archive.size/1MB,1) + ' MB')
+}
 Write-Host '[5/6] 全员放行 + 官网同步'
 $null = Invoke-WebRequest ($AdminBase + '/api/rollout') -Method Post -Headers @{'X-Admin-Token'=$tok} `
     -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes('{"mode":"all","percent":100}')) -UseBasicParsing
