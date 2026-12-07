@@ -81,6 +81,14 @@ internal static class Program
             try { Shell.Log(launchRoot, "未处理异常: " + e.ExceptionObject); } catch { }
         };
         // 没激活就只显示激活窗口，别的什么都不给
+        // 启动先清缓存：旧版本的半截下载、解压临时目录、过旧的版本目录
+        try
+        {
+            var freed = GTA6Box.Core.CacheCleaner.Clean(launchRoot, new AppPaths(launchRoot).ReadCurrent());
+            if (freed > 0) Shell.Log(launchRoot, "已清理 " + (freed / 1024 / 1024) + " MB 缓存");
+        }
+        catch { }
+
         var paths0 = new AppPaths(launchRoot);
         var identity0 = DeviceIdentity.Load(Path.Combine(paths0.DataDir, "device.json"));
         if (!identity0.Registered && !opts.ContainsKey("tick") && !opts.ContainsKey("install"))
