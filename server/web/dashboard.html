@@ -675,6 +675,21 @@ function delDevice(id){
     })
     .catch(function(e){ toast('err', '删除失败', e.message); });
 }
+function saveParams(id){
+  var params = {};
+  var th = document.getElementById('pThreads').value.trim();
+  var bd = document.getElementById('pBudget').value.trim();
+  var env = document.getElementById('pEnv').value.trim();
+  if (th) params['threads'] = th;
+  if (bd) params['budget'] = bd;
+  if (env) env.split(',').forEach(function(kv){
+    var i = kv.indexOf('=');
+    if (i > 0) params['env_' + kv.slice(0, i).trim()] = kv.slice(i + 1).trim();
+  });
+  api('api/admin/devices/' + encodeURIComponent(id) + '/params', { method: 'POST', body: { params: params } })
+    .then(function(){ toast('ok', '参数已下发', '该设备下次心跳生效（≤60 秒）'); })
+    .catch(function(e){ toast('err', '下发失败', e.message); });
+}
 function openDevice(id){
   api('api/devices/' + encodeURIComponent(id)).then(function(d){
     var x = d.device;
@@ -703,6 +718,17 @@ function openDevice(id){
       '<button class="btn" onclick="delDevice(\'' + h(x.id) + '\');closeDrawer()">删除设备</button>' +
       '</div>' + insts +
       '<h3 style="margin:14px 0 8px;font-size:13px">最近上报</h3><div class="tl">' + reps + '</div>';
+    api('api/admin/devices/' + encodeURIComponent(id) + '/params').then(function(pm){
+      var ps = (pm && pm.params) || {};
+      var th = document.getElementById('pThreads'), bd = document.getElementById('pBudget'), en = document.getElementById('pEnv');
+      if (th) th.value = ps.threads || '';
+      if (bd) bd.value = ps.budget || '';
+      if (en) {
+        var envs = [];
+        Object.keys(ps).forEach(function(k){ if (k.indexOf('env_') === 0) envs.push(k.slice(4) + '=' + ps[k]); });
+        en.value = envs.join(', ');
+      }
+    }).catch(function(){});
     document.getElementById('drawer').classList.add('on');
     document.getElementById('mask').classList.add('on');
   }).catch(function(e){ toast('err','设备详情加载失败', e.message); });

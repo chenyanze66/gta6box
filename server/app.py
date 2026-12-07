@@ -563,6 +563,24 @@ def api_retry(device_id: str, x_admin_token: str | None = Header(default=None), 
     return {"ok": True, "instruction": iid}
 
 
+class ParamsIn(BaseModel):
+    params: dict[str, str] = {}
+
+
+@app.get("/api/admin/devices/{device_id}/params")
+def api_get_params(device_id: str, x_admin_token: str | None = Header(default=None),
+                   x_session: str | None = Header(default=None)):
+    require_admin(x_admin_token, x_session, "admin")
+    return {"ok": True, "device": device_id, "params": store.get_device_params(device_id)}
+
+
+@app.post("/api/admin/devices/{device_id}/params")
+def api_set_params(device_id: str, body: ParamsIn, x_admin_token: str | None = Header(default=None),
+                   x_session: str | None = Header(default=None)):
+    require_admin(x_admin_token, x_session, "admin")
+    return {"ok": True, "device": device_id, "params": store.set_device_params(device_id, body.params)}
+
+
 @app.post("/api/devices/{device_id}/diag")
 def api_diag_request(device_id: str, x_admin_token: str | None = Header(default=None), x_session: str | None = Header(default=None)):
     require_admin(x_admin_token, x_session, "admin")

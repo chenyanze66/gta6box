@@ -747,6 +747,16 @@ public sealed class TrayContext : ApplicationContext
             using var api = new ApiClient(cfg.Server);
             var hb = await api.HeartbeatAsync(id.DeviceId, id.Token, running,
                 UpdateClient.ClientVersion, paths.ReadCurrent(), CancellationToken.None).ConfigureAwait(false);
+            // 云端下发的启动参数落盘，play.ps1 启动时读取
+            try
+            {
+                var ovFile = Path.Combine(paths.DataDir, "launch-overrides.json");
+                if (hb.Params is { Count: > 0 })
+                    File.WriteAllText(ovFile, System.Text.Json.JsonSerializer.Serialize(hb.Params));
+                else if (File.Exists(ovFile)) File.Delete(ovFile);
+            }
+            catch { }
+
             if (running && hb.NeedUpdate)
             {
                 if (hb.Position <= 1)

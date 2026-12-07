@@ -206,4 +206,5 @@ public sealed class HeartbeatResult
     [System.Text.Json.Serialization.JsonPropertyName("position")] public int Position { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("head")] public string? Head { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("retry_after")] public int RetryAfter { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("params")] public Dictionary<string, string>? Params { get; set; }
 }

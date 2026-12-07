@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS probes (
     created_at REAL
 );
 
+CREATE TABLE IF NOT EXISTS device_params (
+    device TEXT,
+    key TEXT,
+    value TEXT,
+    updated_at REAL,
+    PRIMARY KEY (device, key)
+);
+
 CREATE TABLE IF NOT EXISTS devices (
     id          TEXT PRIMARY KEY,
     token       TEXT NOT NULL,
@@ -508,6 +516,31 @@ def _waiting_ahead(c, device_id: str, now: float) -> int:
         if (r["queued_at"] or now) < my_at:
             ahead += 1
     return ahead
+
+
+def set_device_params(device_id: str, params: dict[str, str], actor: str = "admin") -> dict:
+    """给单台设备下发启动参数（threads/budget/env_*）。"""
+    now = time.time()
+    with db() as c:
+        for k, v in params.items():
+            k = str(k).strip()[:40]
+            v = str(v).strip()[:200]
+            if not k:
+                continue
+            if v == "":
+                c.execute("DELETE FROM device_params WHERE device=? AND key=?", (device_id, k))
+            else:
+                c.execute("INSERT INTO device_params (device, key, value, updated_at) VALUES (?,?,?,?) "
+                          "ON CONFLICT(device, key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                          (device_id, k, v, now))
+    event("params", "下发启动参数 " + str(params), actor)
+    return get_device_params(device_id)
+
+
+def get_device_params(device_id: str) -> dict[str, str]:
+    with db() as c:
+        rows = c.execute("SELECT key, value FROM device_params WHERE device=?", (device_id,)).fetchall()
+    return {r["key"]: r["value"] for r in rows}
 
 
 def _latest_version() -> str | None:
