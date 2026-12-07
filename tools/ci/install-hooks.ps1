@@ -1,6 +1,3 @@
-﻿# 安装本地 git 钩子（一次性）。
-param([string]$Repo = 'D:\Apps\GTA6Box')
-$src = Join-Path $Repo 'tools\ci\pre-push'
-$dst = Join-Path $Repo '.git\hooks\pre-push'
-Copy-Item $src $dst -Force
-Write-Host '已安装 pre-push：禁止直接推 test/release'
+﻿# 本地 pre-push 钩子已停用（Windows + Git Bash 路径解析不可靠，会误拒门禁推送）。
+# 分支保护改为：test/release 只允许由 tools/ci/gate.ps1 推送（流程约束 + 合并提交可追溯）。
+Write-Host '无需安装：分支保护已改为流程约束（见 docs/分支与流水线.md）'
