@@ -8,7 +8,6 @@ reject=0
 while read local_ref local_sha remote_ref remote_sha; do
     local_sha=$(printf '%s' "$local_sha" | tr -d '\r')
     remote_sha=$(printf '%s' "$remote_sha" | tr -d '\r')
-    echo "DBG exists=$([ -f \"$guard\" ] && echo y || echo n) local=$local_sha ref=$remote_ref" >> "$root/.git/hook-debug.log" 2>/dev/null
     case "$remote_ref" in
         refs/heads/test|refs/heads/release)
             ok=0
@@ -19,7 +18,6 @@ while read local_ref local_sha remote_ref remote_sha; do
                     case "$ts" in ''|*[!0-9]*) continue;; esac
                     age=$((now - ts))
                     if [ "$age" -lt 0 ] || [ "$age" -ge 600 ]; then continue; fi
-                    echo "DBG line ts=$ts ref=$ref sha=$sha age=$age" >> "$root/.git/hook-debug.log" 2>/dev/null
                     if [ "$ref" = "$remote_ref" ] && [ "$sha" = "$local_sha" ]; then ok=1; break; fi
                 done < "$guard"
                 if [ "$ok" -eq 1 ] && [ "$remote_sha" != "0000000000000000000000000000000000000000" ]; then
