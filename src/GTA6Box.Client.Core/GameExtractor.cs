@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -211,6 +211,33 @@ public static class GameExtractor
         return m.Success && int.TryParse(m.Groups[1].Value, out var n) ? n : 0;
     }
 
+    /// <summary>解压进程的 PID 文件（放在 %LOCALAPPDATA%\GTA6Box），用于下次启动清理僵尸进程。</summary>
+    public static string PidFile()
+    {
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GTA6Box");
+        Directory.CreateDirectory(dir);
+        return Path.Combine(dir, "extract.pid");
+    }
+
+    /// <summary>杀掉上次崩溃/中断留下的 unrar，释放被占用的文件句柄。</summary>
+    public static bool KillLeftover()
+    {
+        try
+        {
+            var file = PidFile();
+            if (!File.Exists(file)) return false;
+            var text = File.ReadAllText(file).Trim();
+            File.Delete(file);
+            if (!int.TryParse(text, out var pid) || pid <= 0) return false;
+            using var proc = Process.GetProcessById(pid);
+            if (proc.HasExited) return false;
+            proc.Kill(entireProcessTree: true);
+            proc.WaitForExit(5000);
+            return true;
+        }
+        catch { return false; }
+    }
+
     private static long FreeBytesFor(string dir)
     {
         try
@@ -232,7 +259,22 @@ public static class GameExtractor
     }
 
     /// <summary>解压。deleteArchives 只在"校验通过"之后生效。</summary>
+    /// <summary>解压入口：进入前先清理上次遗留的 unrar，退出时再清一次（失败/取消也一样）。</summary>
     public static async Task<ExtractResult> RunAsync(ExtractPlan plan, IProgress<ExtractProgress>? progress,
+        bool deleteArchives, CancellationToken ct)
+    {
+        KillLeftover();
+        try
+        {
+            return await RunCoreAsync(plan, progress, deleteArchives, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            KillLeftover();
+        }
+    }
+
+    private static async Task<ExtractResult> RunCoreAsync(ExtractPlan plan, IProgress<ExtractProgress>? progress,
         bool deleteArchives, CancellationToken ct)
     {
         if (!plan.CanExtract) return new ExtractResult(false, plan.Reason, 0, 0, 0, 0, false);
@@ -312,7 +354,17 @@ public static class GameExtractor
             }
         };
 
-        process.Start();
+        var started = false;
+        try
+        {
+            process.Start();
+            started = true;
+            try { File.WriteAllText(PidFile(), process.Id.ToString()); } catch { }
+        }
+        catch (Exception ex)
+        {
+            return new ExtractResult(false, "启动 unrar 失败: " + ex.Message, totalFiles, totalBytes, 0, 0, false);
+        }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
