@@ -173,10 +173,15 @@ $env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
 $env:LARP_FG_BACKEND = 'streamline'
 $env:LARP_FSR_PATH = Join-Path $bin 'fsr'
 $env:LARP_DS_TRIGGERS = '1'
-$env:LARP_PROMPTS = 'auto'
+$__groot = Split-Path (Split-Path $PSCommandPath -Parent) -Parent
+$__pmf = Join-Path (Split-Path $__groot -Parent) 'data\prompt-mode.txt'
+if (-not $env:LARP_PROMPTS -and (Test-Path $__pmf)) {
+    $__v = (Get-Content $__pmf -Raw).Trim()
+    if ($__v) { $env:LARP_PROMPTS = $__v }
+}
+if (-not $env:LARP_PROMPTS) { $env:LARP_PROMPTS = 'xbox' }
 $env:LARP_TRAINER = '1'
 # 提示文字用键盘按键，不显示手柄图标（F10 里也能改）
-$env:LARP_PROMPTS = 'keyboard'
 # 帧率交给 settings.ini 的 frame_rate（60）：帧生成 4x 才有意义（60 → 240 呈现）
 # 之前写死 0（不设上限）会盖掉设置里的 60，帧生成看起来等于没开
 $env:LARP_FRAME_RATE = '30'
