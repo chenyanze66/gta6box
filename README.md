@@ -1,5 +1,7 @@
 # GTA6Box
 
+> 文档入口：[docs/README.md](docs/README.md)（按场景导航）
+
 给 Darner + VIctory-RTX 这套 Xbox→PC 兼容层套一层的客户端：壳 + 版本管理 + 静默更新。
 
 - 交付计划与验收标准：[PLAN.md](PLAN.md)
