@@ -20,10 +20,10 @@ $tiny = $VramMb -le 8192
 $mid = ($VramMb -gt 8192) -and ($VramMb -le 10240)
 $high = $VramMb -gt 10240
 $want = [ordered]@{
-    resolution                   = '1920x1080'
+    resolution                   = if ($high -and $ScreenW -ge 2560) { '2560x1440' } else { '1920x1080' }
     frame_rate                   = '60'
     upscaler                     = 'dlss'
-    upscaler_mode                = if ($tiny) { 'balanced' } else { 'quality' }
+    upscaler_mode                = if ($tiny) { 'balanced' } elseif ($high) { 'dlaa' } else { 'quality' }
     texture_quality              = if ($high) { 'high' } elseif ($mid) { 'medium' } else { 'low' }
     texture_streaming_quality    = if ($high) { 'high' } elseif ($mid) { 'medium' } else { 'low' }
     graphics_quality_preset      = if ($tiny) { '1' } else { '2' }
@@ -35,7 +35,7 @@ $want = [ordered]@{
     rt_local_shadows             = if ($high) { 'medium' } else { 'default' }
     # v1.2.0 的帧生成在本机实测不生成帧、反而抖动，默认关闭
     frame_generation             = 'off'
-    shadow_alpha_shadow_quality  = 'medium'
+    shadow_alpha_shadow_quality  = if ($high) { 'high' } else { 'medium' }
     reflection_quality           = if ($tiny) { 'low' } else { 'medium' }
     grass_lod                    = if ($tiny) { '0.5' } else { '1' }
 }
