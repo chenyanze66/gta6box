@@ -100,7 +100,7 @@ public sealed class TrayContext : ApplicationContext
         if (_form is null || _form.IsDisposed)
         {
             _form = new MainForm(_root, LaunchGame, CloseGame, () => TickAsync(), ExtractGame, PickArchiveDir,
-            ScanAll, Uninstall);
+            ScanAll, CancelExtract, Uninstall);
             _form.FormClosed += (_, _) => { _form = null; };
             _form.Show();
         }
@@ -309,6 +309,15 @@ public sealed class TrayContext : ApplicationContext
     private bool _scanTried;
 
     /// <summary>全盘扫描：找不到游戏/压缩包时把整块盘翻一遍。</summary>
+    /// <summary>取消解压：杀掉 unrar，已解出的部分保留。</summary>
+    public void CancelExtract()
+    {
+        try { _extractCts?.Cancel(); } catch { }
+        GTA6Box.Client.Core.GameExtractor.KillLeftover();
+        Shell.Log(_root, "用户取消解压");
+        try { _form?.SetExtracting(false); } catch { }
+    }
+
     public void ScanAll()
     {
         if (_scanning) return;
@@ -397,6 +406,7 @@ public sealed class TrayContext : ApplicationContext
 
     private bool _autoExtractTried;
     private bool _extracting;
+    private CancellationTokenSource? _extractCts;
     private string? _extractPhase;
     private int _extractPercent;
     private string? _extractFile;

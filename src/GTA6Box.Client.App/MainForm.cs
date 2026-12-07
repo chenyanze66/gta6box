@@ -19,7 +19,9 @@ public sealed class MainForm : GlassForm
     private GlassButton? _btnScan;
     private readonly Action _onPickArchive;
     private readonly Action _onScan;
+    private readonly Action _onCancelExtract;
     private GlassButton _btnExtract = new();
+    private GlassButton? _btnCancelExtract;
     private readonly Func<Task> _onSync;
 
     private readonly Label _version = new() { AutoSize = true };
@@ -45,10 +47,11 @@ public sealed class MainForm : GlassForm
     private readonly LogView _log = new();
 
     public MainForm(string root, Action onLaunch, Action onClose, Func<Task> onSync, Action onExtract,
-        Action onPickArchive, Action onScan, Action onUninstall)
+        Action onPickArchive, Action onScan, Action onCancelExtract, Action onUninstall)
     {
         _onPickArchive = onPickArchive;
         _onScan = onScan;
+        _onCancelExtract = onCancelExtract;
         _onUninstall = onUninstall;
         _root = root;
         _onLaunch = onLaunch;
@@ -179,6 +182,9 @@ public sealed class MainForm : GlassForm
         actions.Controls.Add(_btnPick);
         actions.Controls.Add(_btnArchive);
         actions.Controls.Add(_btnScan);
+        _btnCancelExtract = new GlassButton { Text = "取消解压", Size = new Size(84, 24), Visible = false, Font = Theme.LabelFont };
+        _btnCancelExtract.Click += (_, _) => _onCancelExtract();
+        actions.Controls.Add(_btnCancelExtract);
         actions.Controls.Add(_btnExtract);
         _detailsLink = linkDetails;
 
@@ -424,6 +430,12 @@ public sealed class MainForm : GlassForm
     }
 
     /// <summary>外部临时改状态行（全盘扫描进度）。传 null 恢复正常显示。</summary>
+    /// <summary>解压中：显示「取消解压」，隐藏其它入口。</summary>
+    public void SetExtracting(bool extracting)
+    {
+        if (_btnCancelExtract is not null) _btnCancelExtract.Visible = extracting;
+        if (_btnExtract is not null) _btnExtract.Visible = !extracting && _btnExtract.Visible;
+    }
     public void SetTransientStatus(string? text)
     {
         if (_stateLine is null || _stateVer is null) return;
