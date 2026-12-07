@@ -766,15 +766,30 @@ def extracting_now(now: float | None = None) -> list[dict[str, Any]]:
              "file": r["extract_file"] or "", "age": int(now - (r["extract_at"] or now))} for r in rows]
 
 
-def heartbeat(device_id: str, running: bool, client_ver: str | None = None) -> dict[str, Any]:
-    """客户端存活心跳：running=True 表示程序正在跑，False 表示已退出。"""
+def heartbeat(device_id: str, running: bool, client_ver: str | None = None,
+              payload_ver: str | None = None) -> dict[str, Any]:
+    """心跳顺便判断更新：需要就更早排队、更早开始，不必等 5 分钟轮询。"""
     now = time.time()
+    latest = _latest_version()
     with db() as c:
         c.execute("UPDATE devices SET app_running=?, app_seen=?, last_seen=? WHERE id=?",
                   (1 if running else 0, now, now, device_id))
         if client_ver:
             c.execute("UPDATE devices SET client_ver=? WHERE id=?", (client_ver, device_id))
-    return {"ok": True, "running": running, "at": now}
+        if payload_ver is not None:
+            c.execute("UPDATE devices SET payload_ver=? WHERE id=?", (payload_ver, device_id))
+        row = c.execute("SELECT payload_ver FROM devices WHERE id=?", (device_id,)).fetchone()
+        ver = (row["payload_ver"] if row else None) or ""
+        need = bool(latest) and ver != latest
+        if need:
+            c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?", (now, device_id))
+        else:
+            c.execute("UPDATE devices SET queued_at=NULL WHERE id=?", (device_id,))
+        pos = _queue_position(c, device_id, now, latest) if need else 0
+        head = _queue_head(c, now, latest) if need else None
+    return {"ok": True, "running": running, "at": now, "need_update": need,
+            "latest": latest, "position": pos, "head": head,
+            "retry_after": (2 if head == device_id else 10)}
 
 
 def touch_diag(device_id: str) -> None:
