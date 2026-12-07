@@ -3,6 +3,9 @@ using GTA6Box.Core;
 
 namespace GTA6Box.Client.App;
 
+/// <summary>状态行状态机：显示文案只由状态决定，不再靠字符串匹配。</summary>
+public enum StatusKind { Idle, Queued, Downloading, Updating, Ready, Failed }
+
 public sealed class MainForm : GlassForm
 {
     private readonly string _root;
@@ -28,6 +31,9 @@ public sealed class MainForm : GlassForm
     private Label? _progressText;
     private GlassCard? _logCard;
     private Label? _stateLine;
+    private bool _progressActive;
+    /// <summary>状态行状态机：字符串不再作为状态判断依据。</summary>
+    private StatusKind _statusKind = StatusKind.Idle;
     private Panel? _detailsPanel;
     private LinkLabel? _detailsLink;
     private Label? _versionFoot;
@@ -356,16 +362,12 @@ public sealed class MainForm : GlassForm
 
         _version.Text = (paths.ReadCurrent() ?? "(未安装)") +
                         (paths.ReadPrev() is { } prev ? "   上一版 " + prev : "");
-        if (_stateLine is not null)
-        {
-            var cur = paths.ReadCurrent();
-            _stateLine.Text = cur is null ? "正在下载运行环境" : "运行环境已就绪";
-            if (_stateVer is not null)
-            {
-                _stateVer.Text = cur is null ? "" : cur;
-                _stateVer.Location = new Point(32 + _stateLine.PreferredWidth + 10, 233);
-            }
-        }
+        var curPayload = paths.ReadCurrent();
+        // 状态机：排队 / 失败 / 下载中 / 就绪，四种来源明确，不再靠文案判断
+        if (record?.Status == "queued") SetStatus(StatusKind.Queued, "排队中", null);
+        else if (record?.Status is "error" or "failed") SetStatus(StatusKind.Failed, "更新失败，可重试", null);
+        else if (curPayload is null) SetStatus(StatusKind.Downloading, "正在下载运行环境", null);
+        else SetStatus(StatusKind.Ready, "运行环境已就绪", curPayload);
         if (_versionFoot is not null)
         {
             _versionFoot.Text = "GTA6Box " + UpdateClient.ClientVersion;
@@ -409,6 +411,18 @@ public sealed class MainForm : GlassForm
         _ => record.Status,
     };
 
+    /// <summary>状态行唯一写入口：文本 + 版本 + 颜色都由状态决定。</summary>
+    private void SetStatus(StatusKind kind, string text, string? version)
+    {
+        _statusKind = kind;
+        if (_stateLine is null) return;
+        _stateLine.Text = text;
+        _stateLine.Invalidate();
+        if (_stateVer is null) return;
+        _stateVer.Text = version ?? "";
+        _stateVer.Location = new Point(32 + _stateLine.PreferredWidth + 10, 233);
+    }
+
     /// <summary>外部临时改状态行（全盘扫描进度）。传 null 恢复正常显示。</summary>
     public void SetTransientStatus(string? text)
     {
@@ -428,9 +442,7 @@ public sealed class MainForm : GlassForm
             var file = Path.Combine(_root, "data", "progress.json");
             if (!File.Exists(file))
             {
-                _progressBar.Visible = false;
-                _progressText!.Text = "";
-                _progressText.Visible = false;
+                EndProgress();
                 return;
             }
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
@@ -441,9 +453,7 @@ public sealed class MainForm : GlassForm
             {
                 // 过期就直接删掉，避免下次刷新又看到上一次的旧进度
                 try { File.Delete(file); } catch { }
-                _progressBar.Visible = false;
-                _progressText!.Visible = false;
-                _progressText.Text = "";
+                EndProgress();
                 return;
             }
             var pct = root.GetProperty("percent").GetInt32();
@@ -452,6 +462,11 @@ public sealed class MainForm : GlassForm
             var total = root.TryGetProperty("total", out var t) ? t.GetInt64() : 0;
             _progressBar.Visible = true;
             _progressText!.Visible = true;
+            // 正在更新时，状态行不能还显示上一次的「排队中，N 秒后重试」
+            _progressActive = true;
+            // 状态机驱动：只有「空闲/排队/下载中」才允许被更新进度接管
+            if (_statusKind is StatusKind.Idle or StatusKind.Queued or StatusKind.Downloading)
+                SetStatus(StatusKind.Updating, "正在更新运行环境", null);
             _progressBar.Value = Math.Clamp(pct, 0, 100);
             var label = phase switch
             {
@@ -467,7 +482,23 @@ public sealed class MainForm : GlassForm
                                       : "");
             _progressText.Width = _progressBar.Width;
         }
-        catch { }
+        catch (Exception ex) { try { Shell.Log(_root, "读取进度失败: " + ex.Message); } catch { } }
+    }
+
+    private void EndProgress()
+    {
+        // 结束时删掉进度文件：否则它还新鲜 15 秒，下一轮刷新会把状态行重新改回「正在更新」
+        try { File.Delete(Path.Combine(_root, "data", "progress.json")); } catch { }
+        if (_progressBar is not null) _progressBar.Visible = false;
+        if (_progressText is not null) { _progressText.Visible = false; _progressText.Text = ""; }
+        if (_progressActive)
+        {
+            _progressActive = false;
+            // 延迟到消息循环之后刷新，避免在进度刷新栈内重入
+            try { BeginInvoke(new Action(() => { try { RefreshStatus(Shell.ReadLast(_root)); } catch { } })); }
+            catch { try { RefreshStatus(Shell.ReadLast(_root)); } catch { } }
+        }
+        if (_stateLine is not null) _stateLine.Invalidate();
     }
 
     /// <summary>读日志文件并交给自绘面板；用户翻到上面时不强行跳回底部。</summary>
