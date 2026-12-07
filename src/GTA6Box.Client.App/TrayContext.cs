@@ -247,7 +247,22 @@ public sealed class TrayContext : ApplicationContext
         var scriptName = string.IsNullOrWhiteSpace(rtInfo.LaunchScript) ? cfg.LaunchScript : rtInfo.LaunchScript;
         GameLauncher.GameProcessNames = rtInfo.Processes;
         var psi = GameLauncher.BuildStart(payload, loc.ExePath, scriptName, true, 6);
-            var proc = Process.Start(psi);
+            // 把 play.ps1 的输出存到 play.log，出问题能直接看到原因
+            var playLog = Path.Combine(payload, "logs", "play.log");
+            try { Directory.CreateDirectory(Path.GetDirectoryName(playLog)!); File.WriteAllText(playLog, "== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " 启动 ==" + Environment.NewLine); } catch { }
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            var proc = new Process { StartInfo = psi };
+            void AppendPlayLog(string? s)
+            {
+                if (string.IsNullOrWhiteSpace(s)) return;
+                try { File.AppendAllText(playLog, s + Environment.NewLine); } catch { }
+            }
+            proc.OutputDataReceived += (_, e) => AppendPlayLog(e.Data);
+            proc.ErrorDataReceived += (_, e) => AppendPlayLog(e.Data);
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
             Shell.Log(_root, "拉起游戏 pid=" + proc?.Id + " 运行时=" + rtInfo.Name + " 脚本=" + scriptName);
 
             var watch = new System.Windows.Forms.Timer { Interval = 3000 };
@@ -283,19 +298,23 @@ public sealed class TrayContext : ApplicationContext
                 {
                     StopSensProxy();   // 游戏没了就收掉热键代理（它退出时不落盘，值由定时保存保证）
                 }
-                if (ticks > 1) return;   // 只在第一次做启动确认/失败上报
+                // 冷启动要跑 nvidia-smi、存档备份、UAC 提权、缓存迁移，3 秒判定太短会误判失败
                 if (GameLauncher.IsRunning())
                 {
                     var id = DeviceIdentity.Load(Path.Combine(paths.DataDir, "device.json"));
                     new UpdateClient(paths, cfg, id, m => Shell.Log(_root, m)).ConfirmBoot();
+                    watch.Stop();
+                    return;
                 }
-                else
-                {
-                    var id = DeviceIdentity.Load(Path.Combine(paths.DataDir, "device.json"));
-                    await new UpdateClient(paths, cfg, id, m => Shell.Log(_root, m))
-                        .ReportBootFailureAsync(CancellationToken.None).ConfigureAwait(true);
-                    _icon.ShowBalloonTip(4000, "GTA6Box", "游戏没起来，已记一次启动失败", ToolTipIcon.Warning);
-                }
+                // 脚本已经退出且没有游戏进程 → 立刻判失败；否则最多等 120 秒
+                var scriptGone = false;
+                try { scriptGone = proc.HasExited; } catch { }
+                if (!scriptGone && elapsed < 120) return;
+                var idFail = DeviceIdentity.Load(Path.Combine(paths.DataDir, "device.json"));
+                await new UpdateClient(paths, cfg, idFail, m => Shell.Log(_root, m))
+                    .ReportBootFailureAsync(CancellationToken.None).ConfigureAwait(true);
+                _icon.ShowBalloonTip(4000, "GTA6Box", "游戏没起来，已记一次启动失败", ToolTipIcon.Warning);
+                watch.Stop();
             };
             watch.Start();
         }

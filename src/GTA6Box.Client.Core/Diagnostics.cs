@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using GTA6Box.Core;
@@ -78,6 +78,19 @@ public static class Diagnostics
         sb.AppendLine();
         sb.AppendLine("=== app.log（末 400 行）===");
         foreach (var line in ClientLog.Tail(Path.Combine(paths.LogsDir, "app.log"), 400)) sb.AppendLine(line);
+
+        // 当前运行环境版本的 play.log：启动失败时靠它定位
+        try
+        {
+            var cur = paths.ReadCurrent();
+            if (!string.IsNullOrEmpty(cur))
+            {
+                var playLog = Path.Combine(paths.VersionDir(cur), "logs", "play.log");
+                sb.AppendLine("=== play.log（当前版本末 200 行）===");
+                foreach (var line in ClientLog.Tail(playLog, 200)) sb.AppendLine(line);
+            }
+        }
+        catch { }
         sb.AppendLine();
         sb.AppendLine("=== last-run.json ===");
         try

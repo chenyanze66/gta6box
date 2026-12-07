@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 
 namespace GTA6Box.Core;
 
@@ -370,6 +370,20 @@ public sealed class UpdateEngine
             }
         }
         return true;
+    }
+
+    /// <summary>回滚失败时清掉启动失败标记，避免看门狗每分钟空转、永远走不到下载。</summary>
+    public void ClearBootMarkers()
+    {
+        var dirs = new List<string>();
+        var cur = _paths.ReadCurrent();
+        if (!string.IsNullOrEmpty(cur)) dirs.Add(_paths.VersionDir(cur));
+        try { dirs.AddRange(Directory.GetDirectories(Path.Combine(_paths.Root, "versions"))); } catch { }
+        foreach (var d in dirs.Distinct())
+        {
+            TryDelete(Path.Combine(d, ".pending"));
+            TryDelete(Path.Combine(d, "bootfail.txt"));
+        }
     }
 
     public async Task<ApplyResult> RollbackAsync(string reason, CancellationToken ct = default)

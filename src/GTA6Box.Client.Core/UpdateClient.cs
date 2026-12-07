@@ -94,6 +94,14 @@ public sealed class UpdateClient
 
     public async Task<ClientRun> RunOnceAsync(bool force, CancellationToken ct)
     {
+        // 游戏正在运行：绝不下载/切换运行环境，避免把正在玩的人打断
+        if (GTA6Box.Client.Core.GameLauncher.IsRunning())
+        {
+            var cur0 = _paths.ReadCurrent();
+            _log("游戏运行中，暂停更新检查（退出游戏后继续）");
+            return new ClientRun(false, false, null, 300, cur0, cur0, 0);
+        }
+
         var current = _paths.ReadCurrent();
 
         if (!_id.Registered)
@@ -110,16 +118,8 @@ public sealed class UpdateClient
 
         // 看门狗：上次切换后连续启动失败，先回退再谈更新
         var probe = new UpdateEngine(_paths, Source("/f/0/"));
-        if (probe.ShouldWatchdogRollback())
-        {
-            var bad = probe.PendingVersion();
-            var back = await probe.RollbackAsync("启动看门狗自动回退", ct).ConfigureAwait(false);
-            _log(back.Success ? "看门狗回退成功 -> " + back.AppliedVersion : "看门狗回退失败: " + back.Error);
-            if (back.Success && bad is not null) Block(bad, "boot watchdog");
-            await ReportAsync("rolled_back", back.AppliedVersion, back.Success, "watchdog", ct)
-                .ConfigureAwait(false);
-            current = _paths.ReadCurrent();
-        }
+        // 已移除看门狗自动回滚：启动失败只上报，不再自动判坏版本/回退。
+        // 原因：3 秒判定误杀过慢启动的机器，导致版本被反复回滚、永远升不上去。
 
         var claim = await _api.ClaimAsync(_id.DeviceId, _id.Token, current, ct).ConfigureAwait(false);
         if (!claim.Granted)
