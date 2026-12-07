@@ -5,7 +5,10 @@ param(
     [string]$Base = 'dev',
     [string]$Head = 'HEAD',
     [switch]$AllowMissingKey,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [switch]$AllowMock,
+    [ValidateSet('full','product')][string]$Scope = 'full',
+    [ValidateSet('strict','severity','block-p1')][string]$Policy = 'strict'
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
@@ -43,11 +46,14 @@ $baseUrl = if ($env:DEEPSEEK_BASE) { $env:DEEPSEEK_BASE } else { 'https://api.de
 $model = if ($env:DEEPSEEK_MODEL) { $env:DEEPSEEK_MODEL } else { 'deepseek-chat' }
 
 Push-Location $Repo
-$diff = git diff ($Base + '...' + $Head) 2>&1 | Out-String
-$stat = git diff --stat ($Base + '...' + $Head) 2>&1 | Out-String
+$pathSpec = @()
+if ($Scope -eq 'product') { $pathSpec = @('--', 'src', 'server', 'site', 'docs') }
+$diff = git diff ($Base + '...' + $Head) @pathSpec 2>&1 | Out-String
+$stat = git diff --stat ($Base + '...' + $Head) @pathSpec 2>&1 | Out-String
 $headSha = (git rev-parse --short $Head).Trim()
 Pop-Location
 
+if ($Scope -eq 'product') { $user += '评审范围：仅产品代码（src/server/site/docs）；tools/ci 等基建不在本次范围。' }
 if ([string]::IsNullOrWhiteSpace($diff)) {
     Write-Host ('[review] ' + $Base + '..' + $Head + ' 没有差异，视为通过')
     exit 0
@@ -68,15 +74,35 @@ $user += ('增加行数：' + $added)
 $user += ('删除行数：' + $removed)
 $user += ('总修改行数：' + ($added + $removed))
 $user += ''
+$user += '评审对象说明：以下 diff 是「待合入的变更」，即 ' + $Head + ' 相对 ' + $Base + ' 的新提交。'
+$user += 'diff 基线用 ' + $Base + ' 是刻意为之（' + $Head + ' 领先 ' + $Base + '），不是参数写反。'
+$user += ''
 $user += ('## 待评审的 git diff（' + $Base + '...' + $Head + '，' + $headSha + '）')
 $user += '```diff'
 $user += $diff
 $user += '```'
-$userText = $user -join "`n"
+if ($Policy -eq 'severity') {
+    $user += ''
+    $user += '## 本项目级别约定（覆盖技能默认定义）'
+    $user += 'P1 仅用于：崩溃、数据丢失、安全漏洞、协议/兼容性破坏。'
+    $user += 'P2 仅用于：功能错误但不崩溃、日志/状态错误导致误判、资源泄漏。'
+    $user += '风格、命名、注释、防御性建议、可读性一律 P3/P4。'
+    $user += ''
+    $user += '## 定级证据要求'
+    $user += '定 P1 必须能给出可验证的证据：编译错误、可直接推导的空引用调用链、或已存在的失败测试。'
+    $user += '仅凭“可能/如果/疑似”推断的问题，一律标为“需验证”并定 P3，不要定 P1/P2。'
+    $user += '不要把格式、缩进、括号风格当作 P1/P2。'
+}
+$userText = $user -join [string][char]10
 
 $promptFile = Join-Path $Repo 'tools\ci\review-prompt.md'
 if (-not (Test-Path $promptFile)) { Write-Host '[review] 找不到 review-prompt.md'; exit 4 }
 $system = [IO.File]::ReadAllText($promptFile, [Text.Encoding]::UTF8)
+$rulesFile = Join-Path $Repo 'tools\ci\review-rules.md'
+if (Test-Path $rulesFile) {
+    # 项目规矩优先于技能默认规则
+    $system = [IO.File]::ReadAllText($rulesFile, [Text.Encoding]::UTF8) + [Environment]::NewLine + '---' + [Environment]::NewLine + $system
+}
 
 $body = @{
     model = $model
@@ -84,15 +110,25 @@ $body = @{
         @{ role = 'system'; content = $system },
         @{ role = 'user'; content = $userText }
     )
-    temperature = 0.1
+    temperature = 0
     stream = $false
 } | ConvertTo-Json -Depth 6 -Compress
 
 Write-Host ('[review] 提交评审：' + $model + ' / ' + $files + ' 文件 / +' + $added + ' -' + $removed)
 try {
-    $resp = Invoke-RestMethod -Method Post -Uri ($baseUrl.TrimEnd('/') + '/chat/completions') `
+    $wr = Invoke-WebRequest -Method Post -Uri ($baseUrl.TrimEnd('/') + '/chat/completions') `
         -Headers @{ Authorization = ('Bearer ' + $key) } -ContentType 'application/json; charset=utf-8' `
-        -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600
+        -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600 -UseBasicParsing
+    # PowerShell 5.1 默认按 Latin-1 解 JSON，这里强制用 UTF-8，避免中文乱码
+    $isLocal = $baseUrl -match '://(127\.0\.0\.1|localhost)(:\d+)?'
+    $flagged = [bool]$wr.Headers['X-Mock-Server']
+    if (($isLocal -or $flagged) -and -not $AllowMock) {
+        Write-Host '[review] 目标是本地地址或响应标记为假评审服务，生产路径拒绝使用（自测请加 -AllowMock）'
+        exit 4
+    }
+    $rawBytes = $wr.RawContentStream.ToArray()
+    $rawText = [Text.Encoding]::UTF8.GetString($rawBytes)
+    $resp = $rawText | ConvertFrom-Json
 } catch {
     Write-Host ('[review] API 调用失败：' + $_.Exception.Message)
     exit 4
@@ -110,10 +146,22 @@ if ($usage) { Write-Host ('[review] token：入 ' + $usage.prompt_tokens + ' / �
 
 $p1 = ([regex]::Matches($text, '(?m)^\|\s*P1\s*\|')).Count
 $p2 = ([regex]::Matches($text, '(?m)^\|\s*P2\s*\|')).Count
-$hasHeader = $text.TrimStart().StartsWith('# 代码评审报告')
+$trimChars = [char[]]@(0xFEFF, 0x20, 0x09, 0x0D, 0x0A)
+$probe = $text.TrimStart($trimChars)
+$hasHeader = $probe.StartsWith('# 代码评审报告')
 
 Write-Host ('[review] P1=' + $p1 + '  P2=' + $p2)
+if ($p2 -gt 0) {
+    $debt = Join-Path $Repo 'reports\ai-review\tech-debt.md'
+    $newItem = (Get-Date -Format 'yyyy-MM-dd HH:mm') + '  ' + $headSha + '  P2=' + $p2 + '  报告=' + (Split-Path $reportPath -Leaf)
+    try { Add-Content -Path $debt -Value $newItem -Encoding UTF8 } catch { }
+}
 if (-not $hasHeader) { Write-Host '[review] 返回内容不是标准报告格式 → 打回'; exit 3 }
+if ($Policy -eq 'block-p1') {
+    if ($p1 -gt 0) { Write-Host '[review] 存在 P1 → 打回'; exit 3 }
+    Write-Host '[review] P1=0，P2 已记录到 tech-debt，按 block-p1 策略放行'
+    exit 0
+}
 if ($p1 -gt 0 -or $p2 -gt 0) { Write-Host '[review] 存在 P1/P2 → 打回'; exit 3 }
 Write-Host '[review] 通过'
 exit 0
