@@ -143,7 +143,7 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
     <span class="grow"></span><span class="hnote" id="devHint"></span>
   </div>
   <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 240px)"><table>
-    <thead><tr><th>设备</th><th>版本</th><th>状态</th><th>程序</th><th>平台 / GPU</th><th>最后心跳</th><th>诊断 / 操作</th></tr></thead>
+    <thead><tr><th>设备</th><th>版本</th><th>包</th><th>状态</th><th>程序</th><th>平台 / GPU</th><th>最后心跳</th><th>诊断 / 操作</th></tr></thead>
     <tbody id="devBody"></tbody></table></div>
   <div class="pager"><span id="pageInfo"></span><button class="btn" onclick="page(-1)">上一页</button><button class="btn" onclick="page(1)">下一页</button></div>
 </section>
@@ -585,7 +585,7 @@ function loadDevices(){
         '<td class="hnote">' + fmtAge(x.age) + '</td>' +
         '<td>' + diag + del + '</td></tr>';
     }).join('');
-    document.getElementById('devBody').innerHTML = rows || '<tr><td colspan="7" class="empty">没有符合条件的设备</td></tr>';
+    document.getElementById('devBody').innerHTML = rows || '<tr><td colspan="8" class="empty">没有符合条件的设备</td></tr>';
     var pages = Math.max(1, Math.ceil(d.total / d.size));
     document.getElementById('pageInfo').textContent = '第 ' + d.page + ' / ' + pages + ' 页 · 共 ' + d.total + ' 台';
     document.getElementById('devCount').textContent = d.total;

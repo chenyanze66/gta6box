@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using GTA6Box.Client.App;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
@@ -88,7 +88,8 @@ internal static class Program
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Shell.Log(launchRoot, "未激活，等待输入激活码");
-            using var activation = new ActivationForm(launchRoot, identity0);
+            var presetCode = opts.TryGetValue("code", out var codeArg) ? codeArg : null;
+              using var activation = new ActivationForm(launchRoot, identity0, presetCode);
             if (activation.ShowDialog() != DialogResult.OK)
             {
                 Shell.Log(launchRoot, "用户取消激活，退出");

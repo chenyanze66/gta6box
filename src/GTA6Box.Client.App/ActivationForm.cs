@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Windows.Forms;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
@@ -17,10 +17,16 @@ public sealed class ActivationForm : Form
 
     public string DeviceId { get; private set; } = "";
 
-    public ActivationForm(string root, DeviceIdentity identity)
+    public ActivationForm(string root, DeviceIdentity identity, string? presetCode = null)
     {
         _root = root;
         _identity = identity;
+        if (!string.IsNullOrWhiteSpace(presetCode))
+        {
+            // 探针传进来的激活码：预填并自动提交，用户不用再输一遍
+            _code.Text = presetCode.Trim().ToUpperInvariant();
+            Shown += async (_, _) => { await Task.Delay(200); await ActivateAsync(); };
+        }
 
         Text = "GTA6Box 激活";
         BackColor = Theme.Bg;
