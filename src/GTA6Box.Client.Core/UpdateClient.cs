@@ -1,4 +1,4 @@
-using GTA6Box.Core;
+﻿using GTA6Box.Core;
 
 namespace GTA6Box.Client.Core;
 
