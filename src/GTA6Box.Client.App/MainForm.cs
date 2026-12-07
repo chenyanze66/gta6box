@@ -487,6 +487,8 @@ public sealed class MainForm : GlassForm
 
     private void EndProgress()
     {
+        // 结束时删掉进度文件：否则它还新鲜 15 秒，下一轮刷新会把状态行重新改回「正在更新」
+        try { File.Delete(Path.Combine(_root, "data", "progress.json")); } catch { }
         if (_progressBar is not null) _progressBar.Visible = false;
         if (_progressText is not null) { _progressText.Visible = false; _progressText.Text = ""; }
         if (_progressActive)
