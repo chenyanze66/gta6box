@@ -103,7 +103,7 @@ public sealed class TrayContext : ApplicationContext
         if (_form is null || _form.IsDisposed)
         {
             _form = new MainForm(_root, LaunchGame, CloseGame, () => TickAsync(), ExtractGame, PickArchiveDir,
-            ScanAll, CancelExtract, Uninstall);
+            ScanAll, CancelExtract, CyclePrompts, Uninstall);
             _form.FormClosed += (_, _) => { _form = null; };
             _form.Show();
         }
@@ -677,6 +677,7 @@ public sealed class TrayContext : ApplicationContext
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
             };
+        psi.Environment["LARP_PROMPTS"] = string.IsNullOrEmpty(PromptModeOverride()) ? "xbox" : PromptModeOverride();
             foreach (var a in new[]
                      {
                          "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
@@ -767,6 +768,12 @@ public sealed class TrayContext : ApplicationContext
             return File.Exists(f) ? File.ReadAllText(f).Trim() : "";
         }
         catch { return ""; }
+    }
+
+    private void CyclePrompts()
+    {
+        CyclePromptMode();
+        try { _form?.SetPromptMode(PromptModeText()); } catch { }
     }
 
     private string PromptModeText()

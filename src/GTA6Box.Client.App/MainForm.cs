@@ -20,8 +20,10 @@ public sealed class MainForm : GlassForm
     private readonly Action _onPickArchive;
     private readonly Action _onScan;
     private readonly Action _onCancelExtract;
+    private readonly Action _onCyclePrompts;
     private GlassButton _btnExtract = new();
     private GlassButton? _btnCancelExtract;
+    private GlassButton? _btnPrompts;
     private readonly Func<Task> _onSync;
 
     private readonly Label _version = new() { AutoSize = true };
@@ -48,11 +50,12 @@ public sealed class MainForm : GlassForm
     private readonly LogView _log = new();
 
     public MainForm(string root, Action onLaunch, Action onClose, Func<Task> onSync, Action onExtract,
-        Action onPickArchive, Action onScan, Action onCancelExtract, Action onUninstall)
+        Action onPickArchive, Action onScan, Action onCancelExtract, Action onCyclePrompts, Action onUninstall)
     {
         _onPickArchive = onPickArchive;
         _onScan = onScan;
         _onCancelExtract = onCancelExtract;
+        _onCyclePrompts = onCyclePrompts;
         _onUninstall = onUninstall;
         _root = root;
         _onLaunch = onLaunch;
@@ -186,6 +189,9 @@ public sealed class MainForm : GlassForm
         _btnCancelExtract = new GlassButton { Text = "取消解压", Size = new Size(84, 24), Visible = false, Font = Theme.LabelFont };
         _btnCancelExtract.Click += (_, _) => _onCancelExtract();
         actions.Controls.Add(_btnCancelExtract);
+        _btnPrompts = new GlassButton { Text = "键位：自动", Size = new Size(96, 24), Font = Theme.LabelFont };
+        _btnPrompts.Click += (_, _) => _onCyclePrompts();
+        actions.Controls.Add(_btnPrompts);
         actions.Controls.Add(_btnExtract);
         _detailsLink = linkDetails;
 
@@ -448,6 +454,12 @@ public sealed class MainForm : GlassForm
 
     /// <summary>外部临时改状态行（全盘扫描进度）。传 null 恢复正常显示。</summary>
     /// <summary>解压中：显示「取消解压」，隐藏其它入口。</summary>
+    /// <summary>更新页面上「键位」按钮的文字。</summary>
+    public void SetPromptMode(string text)
+    {
+        if (_btnPrompts is not null) _btnPrompts.Text = "键位：" + text;
+    }
+
     public void SetExtracting(bool extracting)
     {
         _extractingFlag = extracting;
