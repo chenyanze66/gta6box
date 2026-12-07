@@ -560,38 +560,11 @@ def claim(device_id: str) -> dict[str, Any]:
                 pos = _waiting_ahead(c, device_id, now) + 1
                 c.execute("COMMIT")
                 flush_events()
+                wait = (8 + secrets.randbelow(7)) if my_boost else (secrets.randbelow(RETRY_MAX - RETRY_MIN) + RETRY_MIN)
                 return {"granted": False,
-                        "retry_after": secrets.randbelow(RETRY_MAX - RETRY_MIN) + RETRY_MIN,
+                        "retry_after": wait,
                         "holder_age": round(holder_age, 1), "holder": slot["owner"],
-                        "position": pos}
-
-        if not live:
-            # 名额空出来：按「顶歌」规则分配——插队优先（先顶的优先），其次等得最久的优先
-            top = c.execute(
-                "SELECT id, boost, boost_at, queued_at FROM devices "
-                "WHERE queued_at IS NOT NULL AND id <> ? AND last_seen > ? "
-                "ORDER BY boost DESC, "
-                "  CASE WHEN boost = 1 THEN COALESCE(boost_at, 0) ELSE 0 END ASC, "
-                "  COALESCE(queued_at, 0) ASC LIMIT 1",
-                (device_id, now - 120)).fetchone()
-            if top is not None:
-                my = c.execute("SELECT boost, boost_at, queued_at FROM devices WHERE id=?",
-                               (device_id,)).fetchone()
-                my_rank = (0 if my and my["boost"] else 1,
-                           (my["boost_at"] or 0) if my and my["boost"] else 0,
-                           (my["queued_at"] or now))
-                top_rank = (0 if top["boost"] else 1,
-                            (top["boost_at"] or 0) if top["boost"] else 0,
-                            (top["queued_at"] or now))
-                if top_rank < my_rank:
-                    c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?",
-                              (now, device_id))
-                    pos = _waiting_ahead(c, device_id, now) + 1
-                    c.execute("COMMIT")
-                    flush_events()
-                    return {"granted": False, "retry_after": 12,
-                            "holder_age": 0.0, "holder": None, "position": pos,
-                            "waiting_for": top["id"]}
+                        "position": pos, "boost": my_boost}
 
         lease = slot["lease"] if same else secrets.token_hex(8)
         c.execute("UPDATE slot SET owner=?, lease=?, acquired_at=COALESCE(?,?), expires_at=?, "
