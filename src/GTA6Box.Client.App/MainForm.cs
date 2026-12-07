@@ -1,4 +1,4 @@
-using GTA6Box.Client.Core;
+﻿using GTA6Box.Client.Core;
 using GTA6Box.Core;
 
 namespace GTA6Box.Client.App;
@@ -377,7 +377,9 @@ public sealed class MainForm : GlassForm
         else SetStatus(StatusKind.Ready, "运行环境已就绪", curPayload);
         if (_versionFoot is not null)
         {
-            _versionFoot.Text = "GTA6Box " + UpdateClient.ClientVersion;
+            // 只显示一个版本号：运行环境版本（和后台「版本」列一致）
+            var effVer = new GTA6Box.Core.AppPaths(_root).ReadCurrent() ?? UpdateClient.ClientVersion;
+            _versionFoot.Text = "GTA6Box " + effVer;
         }
         if (_contextLine is not null)
         {
@@ -415,7 +417,7 @@ public sealed class MainForm : GlassForm
         if (_btnPick is not null) _btnPick.Visible = ready && loc.Status != GameStatus.Found;
         var id = DeviceIdentity.Load(Path.Combine(paths.DataDir, "device.json"));
         _device.Text = id.Registered ? id.DeviceId + "  " + id.Fingerprint[..Math.Min(8, id.Fingerprint.Length)] : "(未注册)";
-        _clientVer.Text = UpdateClient.ClientVersion + "  (shell)";
+        _clientVer.Text = new GTA6Box.Core.AppPaths(_root).ReadCurrent() ?? UpdateClient.ClientVersion;
         _lastRun.Text = record is null
             ? "还没同步过"
             : record.At.Length > 19 ? record.At[..19].Replace('T', ' ') + "  " + Describe(record) : Describe(record);

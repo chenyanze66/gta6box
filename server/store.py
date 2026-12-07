@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sqlite3
+import collections
 import time
 from contextlib import contextmanager
 from typing import Any, Iterator
@@ -13,7 +14,9 @@ from typing import Any, Iterator
 DB_PATH = os.path.join(os.environ.get("GTA6_DATA_DIR", "data"), "gta6.db")
 
 LEASE_TTL = 600
+_RATE_SAMPLES: collections.deque = collections.deque(maxlen=240)  # (时间, 已下字节)
 NO_PROGRESS_STEAL = 300
+HEAD_IDLE_SKIP = 150   # 队头 150 秒没来要名额就自动轮转到队尾
 RETRY_MIN, RETRY_MAX = 60, 180
 
 SCHEMA = """
@@ -138,7 +141,7 @@ def _migrate(c: sqlite3.Connection) -> None:
     wanted = {
         "devices": {"note": "TEXT", "diag_at": "REAL", "uninstalled_at": "REAL",
                     "app_running": "INTEGER NOT NULL DEFAULT 0", "app_seen": "REAL",
-                    "boost": "INTEGER NOT NULL DEFAULT 0", "boost_at": "REAL", "queued_at": "REAL",
+                    "boost": "INTEGER NOT NULL DEFAULT 0", "boost_at": "REAL", "queued_at": "REAL", "last_claim_at": "REAL",
                     "cpu": "TEXT", "ram_mb": "INTEGER",
                     "extract_phase": "TEXT", "extract_percent": "INTEGER", "extract_file": "TEXT",
                     "extract_at": "REAL"},
@@ -608,6 +611,9 @@ def claim(device_id: str) -> dict[str, Any]:
         # 名额被占：除非对方 300 秒没进度，否则老实排队
         if live and not same:
             stale = (slot["last_progress"] or 0) + NO_PROGRESS_STEAL < now
+            ow = c.execute("SELECT app_running, last_seen FROM devices WHERE id=?", (slot["owner"],)).fetchone()
+            if (not ow) or (not ow["app_running"]) or (now - (ow["last_seen"] or 0) > 90):
+                stale = True   # 占用者已退出或 90 秒没心跳：名额立刻让出来
             if not stale:
                 c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?", (now, device_id))
                 pos = _queue_position(c, device_id, now, latest)
@@ -685,8 +691,18 @@ def queue_list(latest: str | None) -> dict[str, Any]:
         all_rows = _queue_rows(c, latest, now, online_only=False)
         offline = len(all_rows) - len(items)
         slot = c.execute("SELECT owner, acquired_at, expires_at, bytes_done, bytes_total FROM slot WHERE id=1").fetchone()
-        for i, it in enumerate(items, 1):
-            it["position"] = i
+        owner = slot["owner"] if slot else None
+        # 正在下载的排第一并标 downloading，其余按顺序编号
+        items.sort(key=lambda it: 0 if it["id"] == owner else 1)
+        pos = 0
+        for it in items:
+            if it["id"] == owner:
+                it["position"] = 0
+                it["downloading"] = True
+            else:
+                pos += 1
+                it["position"] = pos
+                it["downloading"] = False
         return {
             "now": slot["owner"] if slot and slot["owner"] else None,
             "slot": dict(slot) if slot else None,
@@ -811,6 +827,11 @@ def heartbeat(device_id: str, running: bool, client_ver: str | None = None,
             c.execute("UPDATE devices SET client_ver=? WHERE id=?", (client_ver, device_id))
         if payload_ver is not None:
             c.execute("UPDATE devices SET payload_ver=? WHERE id=?", (payload_ver, device_id))
+        if not running:
+            # 客户端退出/崩溃上报：立刻把名额让出来，别让下一台等 10 分钟
+            c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, last_progress=NULL, "
+                      "acquired_at=NULL, bytes_done=0, bytes_total=0 WHERE id=1 AND owner=?", (device_id,))
+            c.execute("UPDATE devices SET queued_at=NULL WHERE id=?", (device_id,))
         row = c.execute("SELECT payload_ver FROM devices WHERE id=?", (device_id,)).fetchone()
         ver = (row["payload_ver"] if row else None) or ""
         need = bool(latest) and ver != latest
@@ -1052,6 +1073,9 @@ def overview(latest: str | None, total_bytes: int, rate_kbps: int,
     app_running = sum(1 for d in devices
                       if d["app_running"] and (now - (d["app_seen"] or 0)) < 360)
     busy = slot["lease"] is not None and (slot["expires_at"] or 0) > now
+    _RATE_SAMPLES.append((now, slot["bytes_done"] or 0))
+    while _RATE_SAMPLES and now - _RATE_SAMPLES[0][0] > 120:
+        _RATE_SAMPLES.popleft()
     done = slot["bytes_done"] or 0
     tot = slot["bytes_total"] or 0
     remain = max(0, tot - done)

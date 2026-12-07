@@ -1,0 +1,200 @@
+﻿# GTA6Box 启动脚本（Larp v1.1.8 / 全量替换版）
+# 客户端只传 -Exe；Series S/X、nv-profile、options.ini 都在这里自动处理。
+param(
+    [string]$Exe = '',
+    [string]$GameDir = '',
+    [switch]$SeriesS,
+    [switch]$SeriesX,
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+$root = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+$bin = Join-Path $root 'bin'
+$larp = Join-Path $bin 'larp.exe'
+if (-not (Test-Path $larp)) { Write-Host ('找不到 larp.exe（' + $bin + '）'); exit 1 }
+
+if (-not $Exe) {
+    if (-not $GameDir) { Write-Host '用法: play.ps1 -Exe <game_scarlett_master.exe>'; exit 1 }
+    $Exe = Join-Path $GameDir 'game_scarlett_master.exe'
+}
+if (-not (Test-Path $Exe)) { Write-Host ('找不到游戏主程序：' + $Exe); exit 1 }
+$game = (Resolve-Path (Split-Path -Parent $Exe)).Path
+$gameFile = Join-Path $root 'game-dir.txt'
+$old = if (Test-Path $gameFile) { (Get-Content $gameFile -TotalCount 1).Trim() } else { '' }
+if ($old -ne $game) { $game | Set-Content -Encoding utf8 $gameFile; Write-Host ('游戏目录: ' + $game) }
+
+$vramMb = 0
+try {
+    if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+        $vramMb = [int]((& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim())
+    }
+} catch { }
+if ($vramMb -le 0) {
+    try {
+        $vc = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($vc -and $vc.AdapterRAM -gt 0) { $vramMb = [int]([math]::Round($vc.AdapterRAM / 1MB)) }
+    } catch { }
+}
+# 档位：<=8G 用 Series S；8~10G 用 Series S 但提预算；>=10G 用 Series X（高保真）
+$useS = ($vramMb -le 8192)
+if ($SeriesS) { $useS = $true }
+if ($SeriesX) { $useS = $false }
+
+# 4) 存档与设置：两套内核（Darner / Larp）共用同一个目录，换内核不丢档
+$dataRoot = Join-Path $env:LOCALAPPDATA 'GTA6Box\data\game'
+New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
+if (-not (Get-ChildItem $dataRoot -Force | Select-Object -First 1)) {
+    foreach ($src in @((Join-Path $env:LOCALAPPDATA 'darner\data'),
+                       (Join-Path $env:LOCALAPPDATA 'GTA6Box\data\larp'),
+                       (Join-Path $root 'data'))) {
+        if (Test-Path $src) {
+            Copy-Item (Join-Path $src '*') $dataRoot -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host ('已迁移历史存档: ' + $src)
+            break
+        }
+    }
+}
+$env:LARP_DATA_DIR = $dataRoot
+Write-Host ('存档目录: ' + $dataRoot)
+
+# 每次启动前留一份存档压缩备份（每天一份，最多留 5 份）
+try {
+    $saves = Join-Path $dataRoot '7952987A'
+    if (Test-Path $saves) {
+        $size = (Get-ChildItem $saves -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+        if ($size -gt 0) {
+            $bkDir = Join-Path $env:LOCALAPPDATA 'GTA6Box\backups'
+            New-Item -ItemType Directory -Force -Path $bkDir | Out-Null
+            $stamp = Get-Date -Format 'yyyyMMdd'
+            $bk = Join-Path $bkDir ('saves-' + $stamp + '.zip')
+            if (-not (Test-Path $bk)) {
+                Compress-Archive -Path (Join-Path $saves '*') -DestinationPath $bk -CompressionLevel Optimal -ErrorAction SilentlyContinue
+                $all = Get-ChildItem $bkDir -Filter 'saves-*.zip' | Sort-Object Name -Descending
+                if ($all.Count -gt 5) { $all | Select-Object -Skip 5 | Remove-Item -Force -ErrorAction SilentlyContinue }
+                if (Test-Path $bk) { Write-Host ('存档已备份: ' + $bk) }
+            }
+        }
+    }
+} catch { Write-Host ('存档备份跳过: ' + $_.Exception.Message) }
+$ini = Join-Path $root 'options.ini'
+# 内存也参与分档：显存够但内存小的机器会被着色器编译打爆
+$ramMb = 0
+try {
+    $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+    if ($cs) { $ramMb = [int]($cs.TotalPhysicalMemory / 1MB) }
+} catch { }
+
+$budget = if ($ramMb -gt 0 -and $ramMb -le 16384) { '2048' }
+          elseif ($vramMb -le 8192) { '2000' }
+          elseif ($vramMb -le 10240) { '3000' } else { '4096' }
+
+# 云端下发的启动参数（客户端心跳写入），有就覆盖自动档
+$overrides = @{}
+$ovFile = Join-Path $dataRoot 'launch-overrides.json'
+if (Test-Path $ovFile) {
+    # 注意：PowerShell 5.1 不支持 ConvertFrom-Json -AsHashtable，必须手动转
+    try {
+        $obj = Get-Content $ovFile -Raw | ConvertFrom-Json
+        foreach ($p in $obj.PSObject.Properties) { $overrides[$p.Name] = $p.Value }
+    } catch { $overrides = @{} }
+}
+if ($overrides['budget']) { $budget = [string]$overrides['budget'] }
+$iniLines = @(
+    '; GTA6Box auto-generated (frame cap + stream budget)',
+    'frame_rate = 60',
+    ('stream_budget = ' + $budget)
+)
+Set-Content -Path $ini -Value $iniLines -Encoding ascii
+
+$heap = if ($vramMb -ge 10240) { 2048 } else { 1024 }
+# 着色器堆按"显卡+堆大小"记一次就够，不跟版本走，避免每次升级都重弹 UAC
+$heapMarkerDir = Join-Path $env:LOCALAPPDATA 'GTA6Box'
+New-Item -ItemType Directory -Force -Path $heapMarkerDir | Out-Null
+$globalMarker = Join-Path $heapMarkerDir ('nv-profile-' + $heap + '.done')
+# 着色器预加载线程：按物理核心给，减少首次编译卡顿
+$threads = [Math]::Max(2, [int]([Environment]::ProcessorCount / 2))
+# 内存 ≤16 GB 的机器把编译并发压到 4，避免着色器编译把内存打满
+if ($ramMb -gt 0 -and $ramMb -le 16384) { $threads = [Math]::Min(4, $threads) }
+if ($overrides['threads']) { $threads = [int]$overrides['threads'] }
+$env:LARP_PRELOAD_THREADS = [string]$threads
+foreach ($k in $overrides.Keys) {
+    if ($k -like 'env_*' -and $overrides[$k]) { Set-Item -Path ('Env:' + $k.Substring(4)) -Value ([string]$overrides[$k]) }
+}
+$marker = if (Test-Path $globalMarker) { $globalMarker } else { Join-Path $root ('.nv-profile-' + $heap) }
+if (-not (Test-Path $marker) -and -not $DryRun) {
+    Write-Host ('设置显卡着色器堆为 ' + $heap + ' MB（需要管理员，会弹一次 UAC）…')
+    try {
+        $p = Start-Process -FilePath $larp -ArgumentList @('nv-profile','--mb',[string]$heap) -Verb RunAs -PassThru -WindowStyle Hidden
+try { $p | Wait-Process -Timeout 45 -ErrorAction Stop } catch { Write-Host '显卡堆设置未完成（可能是 UAC 没人点），跳过继续启动游戏' }
+if (Test-Path $globalMarker) { } elseif ($p -and $p.HasExited -and $p.ExitCode -eq 0) { Set-Content -Path $globalMarker -Value ('heap=' + $heap) -Encoding ascii }
+        if ($p.ExitCode -eq 0) { Set-Content -Path $marker -Value ('heap=' + $heap) -Encoding ascii; Write-Host '显卡配置完成' }
+        else { Write-Host ('显卡配置失败（退出码 ' + $p.ExitCode + '）') }
+    } catch { Write-Host ('显卡配置失败: ' + $_.Exception.Message) }
+}
+
+
+# 5) 画质预设：按显示器分辨率与显存分档（详见 quality-preset.ps1）
+$screenW = 1920; $screenH = 1080
+try {
+    Add-Type -AssemblyName System.Windows.Forms
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    if ($b.Width -gt 0 -and $b.Height -gt 0) { $screenW = $b.Width; $screenH = $b.Height }
+} catch { }
+$preset = Join-Path $root 'quality-preset.ps1'
+if (Test-Path $preset) { . $preset -DataRoot $dataRoot -Root $root -VramMb $vramMb -ScreenW $screenW -ScreenH $screenH }
+
+Write-Host ('显存: ' + $vramMb + ' MB  模式: Xbox Series ' + $(if ($useS) { 'S' } else { 'X' }))
+Write-Host ('日志: ' + (Join-Path $root 'logs\play.log'))
+if ($DryRun) { Write-Host 'DryRun：不启动游戏'; exit 0 }
+
+# 6) 直接调 larp.exe（不经过 launch.ps1，才好控制帧率上限）
+$title = $Exe
+$cacheDir = $env:LARP_CACHE_DIR
+if (-not $cacheDir) { $cacheDir = Join-Path $env:LOCALAPPDATA 'GTA6Box\cache\larp' }
+New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+
+# 老用户缓存迁移：以前缓存在 payload 版本目录里，换到固定目录时别让它白编一遍
+if (-not (Test-Path (Join-Path $cacheDir 'pipelines'))) {
+    $legacyCache = Join-Path $root 'cache'
+    if (Test-Path (Join-Path $legacyCache 'pipelines')) {
+        Write-Host '迁移旧着色器缓存…'
+        & robocopy $legacyCache $cacheDir /E /XC /XN /XO /NFL /NDL /NJH /NJS /NP | Out-Null
+    }
+}
+$logs = Join-Path $root 'logs'
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
+$log = Join-Path $logs 'play.log'
+
+$env:LARP_CACHE_DIR = $cacheDir
+$env:LARP_DATA_DIR = $dataRoot
+$env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
+$env:LARP_FSR_PATH = Join-Path $bin 'fsr'
+$env:LARP_DS_TRIGGERS = '1'
+$env:LARP_PROMPTS = 'auto'
+$env:LARP_TRAINER = '1'
+# 提示文字用键盘按键，不显示手柄图标（F10 里也能改）
+$env:LARP_PROMPTS = 'keyboard'
+# 帧率交给 settings.ini 的 frame_rate（60）：帧生成 4x 才有意义（60 → 240 呈现）
+# 之前写死 0（不设上限）会盖掉设置里的 60，帧生成看起来等于没开
+$env:LARP_FRAME_RATE = '60'
+if ($vramMb -le 8192) { $env:LARP_MFG_UNLOCKER = '1' }
+
+$larpArgs = @('run', ('"' + $title + '"'), '--execute')
+if ($useS) { $larpArgs += @('--console', 'series-s') }
+if ($budget -ne 'default') { $larpArgs += @('--stream-budget', $budget) }
+$larpArgs += '--'
+$larpArgs += '-skipToIIS'
+
+Set-Location $root
+$proc = Start-Process -FilePath $larp -ArgumentList $larpArgs -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+$null = $proc.Handle
+$proc.WaitForExit()
+if (Test-Path ($log + '.err')) { Get-Content ($log + '.err') | Add-Content $log; Remove-Item ($log + '.err') -Force -ErrorAction SilentlyContinue }
+exit $proc.ExitCode
+
+$launch = Join-Path $bin 'launch.ps1'
+$argv = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$launch)
+if ($useS) { $argv += '-SeriesS' }
+& powershell @argv
+exit $LASTEXITCODE

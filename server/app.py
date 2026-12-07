@@ -347,7 +347,7 @@ def api_diag(body: DiagIn):
 def api_overview():
     m = _manifest() or {}
     latest = m.get("latest")
-    rate = RATE_KBPS if RATE_KBPS > 0 else 413
+    rate = RATE_KBPS  # 0 = 用实测值
     client_latest = (m.get("client") or {}).get("version")
     data = store.overview(latest, int(m.get("total_bytes") or 0), rate, client_latest)
     data["rollout"] = _rollout(m) if m else {"mode": "all", "percent": 100, "allowlist": []}
