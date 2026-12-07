@@ -26,16 +26,16 @@ $want = [ordered]@{
     upscaler_mode                = 'performance'
     texture_quality              = 'low'
     texture_streaming_quality    = 'low'
-    graphics_quality_preset      = '1'
-    directional_shadow_quality   = 'low'
-    local_shadow_quality         = 'low'
-    shadow_soft_shadows          = 'low'
+    graphics_quality_preset      = '2'
+    directional_shadow_quality   = 'high'
+    local_shadow_quality         = 'high'
+    shadow_soft_shadows          = 'high'
     # Larp 的非光追阴影有黑框/方块伪影，开光追太阳阴影可消除（10GB+ 才给）
     rt_directional_shadows       = if ($high) { 'medium' } else { 'default' }
-    rt_local_shadows             = if ($high) { 'medium' } else { 'default' }
+    rt_local_shadows             = 'default'
     # 方块阴影/暗斑：补全其余光追阴影开关，并抬高屏幕空间与高度阴影
-    rt_lod_light_shadows         = if ($high) { 'medium' } else { 'default' }
-    rt_dynamic_shadows           = if ($high) { 'medium' } else { 'default' }
+    rt_lod_light_shadows         = 'default'
+    rt_dynamic_shadows           = 'default'
     directional_screen_space_shadow_quality = if ($high) { 'high' } else { 'default' }
     world_height_shadow_quality  = if ($high) { 'high' } else { 'default' }
     # v1.2.0 的帧生成在本机实测不生成帧、反而抖动，默认关闭
