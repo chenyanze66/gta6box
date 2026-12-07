@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
 
@@ -100,7 +100,7 @@ public sealed class TrayContext : ApplicationContext
         if (_form is null || _form.IsDisposed)
         {
             _form = new MainForm(_root, LaunchGame, CloseGame, () => TickAsync(), ExtractGame, PickArchiveDir,
-            ScanAll, Uninstall);
+            ScanAll, CancelExtract, Uninstall);
             _form.FormClosed += (_, _) => { _form = null; };
             _form.Show();
         }
@@ -166,6 +166,10 @@ public sealed class TrayContext : ApplicationContext
             }
 
             var record = await Shell.TickAsync(_root, null).ConfigureAwait(true);
+            if (record is { Status: "updated" })
+            {
+                try { _icon.ShowBalloonTip(6000, "GTA6Box 运行环境已就绪", "已更新到 " + (record.To ?? "") + "，可以启动游戏", ToolTipIcon.Info); } catch { }
+            }
             _form?.RefreshStatus(record);
 
             // 运行时描述：换内核只改 payload 的 runtime.json
@@ -309,6 +313,15 @@ public sealed class TrayContext : ApplicationContext
     private bool _scanTried;
 
     /// <summary>全盘扫描：找不到游戏/压缩包时把整块盘翻一遍。</summary>
+    /// <summary>取消解压：杀掉 unrar，已解出的部分保留。</summary>
+    public void CancelExtract()
+    {
+        try { _extractCts?.Cancel(); } catch { }
+        GTA6Box.Client.Core.GameExtractor.KillLeftover();
+        Shell.Log(_root, "用户取消解压");
+        try { _form?.SetExtracting(false); } catch { }
+    }
+
     public void ScanAll()
     {
         if (_scanning) return;
@@ -397,6 +410,10 @@ public sealed class TrayContext : ApplicationContext
 
     private bool _autoExtractTried;
     private bool _extracting;
+    private CancellationTokenSource? _extractCts;
+    private string? _extractPhase;
+    private int _extractPercent;
+    private string? _extractFile;
 
     /// <summary>每次启动最多自动尝试一次；失败就等下一次启动再试，直到解压成功。</summary>
     private void TryAutoExtract()
@@ -492,9 +509,17 @@ public sealed class TrayContext : ApplicationContext
         {
           try
           {
+            // 解压心跳：unrar 大文件可能几十秒不报进度，定时重写最后一次状态
+            var extractHeartbeat = new System.Threading.Timer(_ =>
+            {
+                try { GTA6Box.Client.Core.ProgressFile.Write(_root, _extractPhase ?? "extract", _extractPercent, _extractFile, 0, 0); } catch { }
+            }, null, 2000, 2000);
             var progress = new Progress<ExtractProgress>(p =>
             {
                 // 面板实时显示：解压中 xx% · 文件名
+                _extractPhase = p.Phase == "extract" ? "extract" : "extract_verify";
+                _extractPercent = p.Percent;
+                _extractFile = p.Current is null ? null : Path.GetFileName(p.Current);
                 ProgressFile.Write(_root, p.Phase == "extract" ? "extract" : "extract_verify",
                     p.Percent, p.Current is null ? null : Path.GetFileName(p.Current), p.Done, 0);
                 if (p.Phase == "extract" && p.Percent % 10 == 0)
@@ -505,9 +530,12 @@ public sealed class TrayContext : ApplicationContext
             });
             var result = await GameExtractor.RunAsync(plan, progress, deleteArchives: true,
                 CancellationToken.None).ConfigureAwait(false);
+            extractHeartbeat.Dispose();
 
             BeginInvokeOnUi(() =>
             {
+                _extracting = false;
+                try { _form?.SetExtracting(false); } catch { }
                 if (result.Success)
                 {
                     ReportExtract("done", 100, null);

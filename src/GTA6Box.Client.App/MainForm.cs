@@ -19,7 +19,9 @@ public sealed class MainForm : GlassForm
     private GlassButton? _btnScan;
     private readonly Action _onPickArchive;
     private readonly Action _onScan;
+    private readonly Action _onCancelExtract;
     private GlassButton _btnExtract = new();
+    private GlassButton? _btnCancelExtract;
     private readonly Func<Task> _onSync;
 
     private readonly Label _version = new() { AutoSize = true };
@@ -32,6 +34,7 @@ public sealed class MainForm : GlassForm
     private GlassCard? _logCard;
     private Label? _stateLine;
     private bool _progressActive;
+    private bool _extractingFlag;
     /// <summary>状态行状态机：字符串不再作为状态判断依据。</summary>
     private StatusKind _statusKind = StatusKind.Idle;
     private Panel? _detailsPanel;
@@ -45,10 +48,11 @@ public sealed class MainForm : GlassForm
     private readonly LogView _log = new();
 
     public MainForm(string root, Action onLaunch, Action onClose, Func<Task> onSync, Action onExtract,
-        Action onPickArchive, Action onScan, Action onUninstall)
+        Action onPickArchive, Action onScan, Action onCancelExtract, Action onUninstall)
     {
         _onPickArchive = onPickArchive;
         _onScan = onScan;
+        _onCancelExtract = onCancelExtract;
         _onUninstall = onUninstall;
         _root = root;
         _onLaunch = onLaunch;
@@ -179,6 +183,9 @@ public sealed class MainForm : GlassForm
         actions.Controls.Add(_btnPick);
         actions.Controls.Add(_btnArchive);
         actions.Controls.Add(_btnScan);
+        _btnCancelExtract = new GlassButton { Text = "取消解压", Size = new Size(84, 24), Visible = false, Font = Theme.LabelFont };
+        _btnCancelExtract.Click += (_, _) => _onCancelExtract();
+        actions.Controls.Add(_btnCancelExtract);
         actions.Controls.Add(_btnExtract);
         _detailsLink = linkDetails;
 
@@ -386,7 +393,21 @@ public sealed class MainForm : GlassForm
         };
         // 下载器阶段：运行环境还没下来之前，只显示进度，不给任何游戏按钮
         var ready = paths.ReadCurrent() is not null;
-        if (_btnLaunch is not null) _btnLaunch.Enabled = ready;
+        // 只有「运行环境就绪 + 找到游戏 + 没在解压」才显示启动按钮，其余显示状态提示
+        var extracting = _extractingFlag;
+        var canLaunch = ready && loc.Status == GameStatus.Found && !extracting;
+        if (_btnLaunch is not null)
+        {
+            _btnLaunch.Visible = canLaunch;
+            _btnLaunch.Enabled = canLaunch;
+        }
+        if (_contextLine is not null && !canLaunch)
+        {
+            if (!ready) _contextLine.Text = "正在下载运行环境，下载完成后会自动提示…";
+            else if (extracting) _contextLine.Text = "正在解压游戏本体，完成后会自动提示…";
+            else if (loc.Status == GameStatus.NeedsExtract) _contextLine.Text = "检测到压缩包：点「解压游戏本体」开始解压";
+            else _contextLine.Text = "还没找到游戏本体：点「选择压缩包位置」或「全盘扫描」";
+        }
 
         _btnExtract.Visible = ready && loc.Status == GameStatus.NeedsExtract;
         if (_btnArchive is not null) _btnArchive.Visible = ready && loc.Status != GameStatus.Found;
@@ -424,6 +445,13 @@ public sealed class MainForm : GlassForm
     }
 
     /// <summary>外部临时改状态行（全盘扫描进度）。传 null 恢复正常显示。</summary>
+    /// <summary>解压中：显示「取消解压」，隐藏其它入口。</summary>
+    public void SetExtracting(bool extracting)
+    {
+        _extractingFlag = extracting;
+        if (_btnCancelExtract is not null) _btnCancelExtract.Visible = extracting;
+        if (_btnExtract is not null) _btnExtract.Visible = !extracting && _btnExtract.Visible;
+    }
     public void SetTransientStatus(string? text)
     {
         if (_stateLine is null || _stateVer is null) return;

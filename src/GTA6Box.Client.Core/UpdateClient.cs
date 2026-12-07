@@ -1,4 +1,4 @@
-using GTA6Box.Core;
+﻿using GTA6Box.Core;
 
 namespace GTA6Box.Client.Core;
 
@@ -170,7 +170,7 @@ public sealed class UpdateClient
 
         // 服务端标了 archive 就走整包：下载一个 zip 再本地解压，省一半带宽
         var result = manifest is { Mode: "archive", Archive: not null }
-            ? await engine.ApplyArchiveAsync(manifest, progress, ct).ConfigureAwait(false)
+            ? await engine.ApplyArchiveAsync(WithPickedArchive(manifest), progress, ct).ConfigureAwait(false)
             : await engine.ApplyAsync(manifest, progress, ct).ConfigureAwait(false);
         if (!result.Success)
         {
@@ -249,6 +249,26 @@ public sealed class UpdateClient
                 null, Environment.OSVersion.VersionString).ConfigureAwait(false);
         }
         catch { }
+    }
+    /// <summary>按本机显卡厂商挑 variants 里的包；没有对应项就回落到默认 archive。</summary>
+    private static Manifest WithPickedArchive(Manifest manifest)
+    {
+        if (manifest.Variants is not { Count: > 0 }) return manifest;
+        var vendor = DetectVendor();
+        if (vendor is not null && manifest.Variants.TryGetValue(vendor, out var picked) && picked is not null)
+        {
+            manifest.Archive = picked;
+            manifest.Mode = "archive";
+        }
+        return manifest;
+    }
+
+    private static string? DetectVendor()
+    {
+        var gpu = (ApiClient.GpuText ?? Environment.GetEnvironmentVariable("GTA6BOX_GPU") ?? string.Empty).ToLowerInvariant();
+        if (gpu.Contains("nvidia") || gpu.Contains("geforce") || gpu.Contains("rtx") || gpu.Contains("gtx")) return "nvidia";
+        if (gpu.Contains("amd") || gpu.Contains("radeon")) return "amd";
+        return null;
     }
 
     private Task ReportAsync(string kind, string? version, bool ok, string? detail, CancellationToken ct)

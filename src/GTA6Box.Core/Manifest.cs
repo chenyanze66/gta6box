@@ -63,6 +63,9 @@ public sealed class Manifest
     /// <summary>发布模式：files=逐文件下载，archive=整包压缩下载后本地解压。</summary>
     [JsonPropertyName("mode")] public string Mode { get; set; } = "files";
     [JsonPropertyName("archive")] public ArchiveInfo? Archive { get; set; }
+
+    /// <summary>按显卡厂商分发的运行环境包（nvidia / amd）。缺省回落到 Archive。</summary>
+    [JsonPropertyName("variants")] public Dictionary<string, ArchiveInfo>? Variants { get; set; }
     [JsonPropertyName("notes")] public string? Notes { get; set; }
 
     /// <summary>客户端自身的更新信息（可选）。</summary>

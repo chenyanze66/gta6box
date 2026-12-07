@@ -225,6 +225,29 @@ def health():
     return {"ok": True, "latest": (m or {}).get("latest"), "time": int(time.time())}
 
 
+@app.post("/api/probe")
+async def api_probe(request: Request):
+    """探针硬件上报（公开接口，只记录不下发）。"""
+    body = await request.json()
+    rid = store.add_probe(
+        str(body.get("fingerprint") or "")[:128],
+        str(body.get("gpu") or "")[:200],
+        str(body.get("vendor") or "")[:16],
+        str(body.get("cpu") or "")[:200],
+        int(body.get("ram_mb") or 0),
+        str(body.get("os") or "")[:64],
+    )
+    return {"ok": True, "id": rid}
+
+
+@app.post("/api/check-code")
+async def api_check_code(request: Request):
+    """探针用：校验激活码能否在本机使用（不创建设备、不消耗码）。"""
+    body = await request.json()
+    result = store.check_code(str(body.get("code") or ""), str(body.get("fingerprint") or ""))
+    return result
+
+
 @app.post("/api/register")
 def api_register(body: RegisterIn):
     if not body.fingerprint.strip():
@@ -610,7 +633,9 @@ def _rebuild_manifest(version: str, client: dict | None, x_session: str | None =
             rel = os.path.relpath(full, payload).replace(os.sep, "/")
             if rel.lower().endswith(EXCLUDE_EXT) or rel in EXCLUDE_REL:
                 continue
-            if rel == "payload.zip":      # 压缩包单独作为 archive 字段下发
+            if rel == "payload.zip" or (rel.startswith("payload-") and rel.endswith(".zip")):
+                # 压缩包单独作为 archive/variants 下发，不进逐文件清单
+                continue
                 continue
             size = os.path.getsize(full)
             files.append({"path": rel, "size": size, "sha256": _sha256_file(full),
@@ -622,14 +647,24 @@ def _rebuild_manifest(version: str, client: dict | None, x_session: str | None =
                          "rollout": {"mode": "all", "percent": 100, "allowlist": []},
                          "revoked": [], "total_bytes": total, "files": files}
     # 压缩包模式：客户端整包下载后本地解压，省一半带宽
-    zip_path = os.path.join(payload, "payload.zip")
-    if os.path.isfile(zip_path):
+    # 按显卡厂商分包：payload.zip（NVIDIA，默认）、payload-amd.zip（AMD）
+    variants: dict[str, Any] = {}
+    for variant, name in (("nvidia", "payload.zip"), ("amd", "payload-amd.zip")):
+        path = os.path.join(payload, name)
+        if os.path.isfile(path):
+            entry = {
+                "size": os.path.getsize(path),
+                "sha256": _sha256_file(path),
+                "url": PUBLIC_BASE + "/f/" + version + "/" + name,
+            }
+            variants[variant] = entry
+            if variant == "nvidia":
+                m["archive"] = entry
+    if variants:
         m["mode"] = "archive"
-        m["archive"] = {
-            "size": os.path.getsize(zip_path),
-            "sha256": _sha256_file(zip_path),
-            "url": PUBLIC_BASE + "/f/" + version + "/payload.zip",
-        }
+        m["variants"] = variants
+        if "nvidia" not in variants:
+            m["archive"] = next(iter(variants.values()))
     else:
         m["mode"] = "files"
     if client:
@@ -696,9 +731,14 @@ async def api_upload_client(request: Request, version: str | None = None,
 
 @app.post("/api/admin/upload/payload-archive")
 async def api_upload_payload_archive(request: Request, version: str | None = None,
+                                     variant: str = "nvidia",
                                      x_admin_token: str | None = Header(default=None),
                                      x_session: str | None = Header(default=None)):
-    """上传一整个 payload.zip：解包成目录（供校验/回滚），同时保留 zip 供客户端整包下载。"""
+    """上传运行环境压缩包。
+
+    variant=nvidia：解包成目录（供逐文件校验/回滚），并保留 payload.zip；
+    variant=amd   ：只保留 payload-amd.zip，不解包、不覆盖 nvidia 的目录。
+    """
     require_admin(x_admin_token, x_session, "admin")
     ver = _safe_version(version or "")
     dest = os.path.join(FILES_DIR, "payload", ver)
@@ -707,22 +747,30 @@ async def api_upload_payload_archive(request: Request, version: str | None = Non
     try:
         if not zipfile.is_zipfile(tmp_zip):
             raise HTTPException(status_code=400, detail="不是有效的 zip")
-        if os.path.isdir(dest):
-            shutil.rmtree(dest)
         os.makedirs(dest, exist_ok=True)
-        base_real = os.path.realpath(dest)
-        with zipfile.ZipFile(tmp_zip) as z:
-            for name in z.namelist():
-                if name.endswith("/"):
-                    continue
-                out = os.path.realpath(os.path.join(dest, name))
-                if not out.startswith(base_real + os.sep):
-                    raise HTTPException(status_code=400, detail="zip 里有非法路径: " + name)
-                os.makedirs(os.path.dirname(out), exist_ok=True)
-                with z.open(name) as src, open(out, "wb") as out_file:
-                    shutil.copyfileobj(src, out_file)
-        # 保留压缩包：客户端走整包下载
-        shutil.copyfile(tmp_zip, os.path.join(dest, "payload.zip"))
+        if variant == "nvidia":
+            # 只有 NVIDIA 包负责解包（目录内容以它为准）
+            for name in list(os.listdir(dest)):
+                full = os.path.join(dest, name)
+                if os.path.isdir(full):
+                    shutil.rmtree(full)
+                elif name != "payload-amd.zip":
+                    os.remove(full)
+            base_real = os.path.realpath(dest)
+            with zipfile.ZipFile(tmp_zip) as z:
+                for name in z.namelist():
+                    if name.endswith("/"):
+                        continue
+                    out = os.path.realpath(os.path.join(dest, name))
+                    if not out.startswith(base_real + os.sep):
+                        raise HTTPException(status_code=400, detail="zip 里有非法路径: " + name)
+                    os.makedirs(os.path.dirname(out), exist_ok=True)
+                    with z.open(name) as src, open(out, "wb") as out_file:
+                        shutil.copyfileobj(src, out_file)
+            shutil.copyfile(tmp_zip, os.path.join(dest, "payload.zip"))
+        else:
+            zip_name = "payload-" + variant + ".zip"
+            shutil.copyfile(tmp_zip, os.path.join(dest, zip_name))
     finally:
         try:
             os.remove(tmp_zip)
@@ -736,12 +784,10 @@ async def api_upload_payload_archive(request: Request, version: str | None = Non
     dropped = _prune_payload(ver)
     a = m.get("archive") or {}
     kicked = store.enqueue_all("retry")
-    store.event("upload", "上传压缩包 payload " + ver + "（" + str(len(m["files"])) + " 文件 / "
-                + str(m["total_bytes"]) + " 字节, zip " + str(a.get("size")) + "），已通知 "
-                + str(kicked) + " 台设备")
-    return {"ok": True, "version": ver, "mode": m.get("mode"), "files": len(m["files"]),
-            "bytes": m["total_bytes"], "archive": a, "removed": dropped, "kicked": kicked}
-
+    store.event("upload", "上传运行环境 " + ver + "（variant=" + variant + ", zip " + str(a.get("size")) + "），已通知 " + str(kicked) + " 台设备")
+    return {"ok": True, "version": ver, "variant": variant, "mode": m.get("mode"),
+            "files": len(m["files"]), "bytes": m["total_bytes"], "archive": a,
+            "removed": dropped, "kicked": kicked}
 
 @app.post("/api/admin/upload/payload")
 async def api_upload_payload(request: Request, version: str | None = None,

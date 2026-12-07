@@ -185,7 +185,6 @@ public static class GameLocator
                 }
             }
         }
-        log?.Invoke("浅扫 " + visited + " 个目录没找到");
         return null;
     }
 
