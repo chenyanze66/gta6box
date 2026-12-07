@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
 
@@ -397,6 +397,9 @@ public sealed class TrayContext : ApplicationContext
 
     private bool _autoExtractTried;
     private bool _extracting;
+    private string? _extractPhase;
+    private int _extractPercent;
+    private string? _extractFile;
 
     /// <summary>每次启动最多自动尝试一次；失败就等下一次启动再试，直到解压成功。</summary>
     private void TryAutoExtract()
@@ -492,9 +495,17 @@ public sealed class TrayContext : ApplicationContext
         {
           try
           {
+            // 解压心跳：unrar 大文件可能几十秒不报进度，定时重写最后一次状态
+            var extractHeartbeat = new System.Threading.Timer(_ =>
+            {
+                try { GTA6Box.Client.Core.ProgressFile.Write(_root, _extractPhase ?? "extract", _extractPercent, _extractFile, 0, 0); } catch { }
+            }, null, 2000, 2000);
             var progress = new Progress<ExtractProgress>(p =>
             {
                 // 面板实时显示：解压中 xx% · 文件名
+                _extractPhase = p.Phase == "extract" ? "extract" : "extract_verify";
+                _extractPercent = p.Percent;
+                _extractFile = p.Current is null ? null : Path.GetFileName(p.Current);
                 ProgressFile.Write(_root, p.Phase == "extract" ? "extract" : "extract_verify",
                     p.Percent, p.Current is null ? null : Path.GetFileName(p.Current), p.Done, 0);
                 if (p.Phase == "extract" && p.Percent % 10 == 0)
@@ -505,6 +516,7 @@ public sealed class TrayContext : ApplicationContext
             });
             var result = await GameExtractor.RunAsync(plan, progress, deleteArchives: true,
                 CancellationToken.None).ConfigureAwait(false);
+            extractHeartbeat.Dispose();
 
             BeginInvokeOnUi(() =>
             {
