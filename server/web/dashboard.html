@@ -142,7 +142,8 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
     <button class="btn" onclick="STATE.q=document.getElementById('q').value;STATE.ver=document.getElementById('fVer').value;STATE.status=document.getElementById('fStat').value;STATE.page=1;loadDevices()">筛选</button>
     <span class="grow"></span><span class="hnote" id="devHint"></span>
   </div>
-  <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 240px)"><table>
+  <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 240px)"><table style="table-layout:fixed;width:100%">
+    <colgroup><col style="width:132px"><col style="width:132px"><col style="width:86px"><col style="width:110px"><col style="width:88px"><col><col style="width:88px"><col style="width:132px"></colgroup>
     <thead><tr><th>设备</th><th>版本</th><th>包</th><th>状态</th><th>程序</th><th>平台 / GPU</th><th>最后心跳</th><th>诊断 / 操作</th></tr></thead>
     <tbody id="devBody"></tbody></table></div>
   <div class="pager"><span id="pageInfo"></span><button class="btn" onclick="page(-1)">上一页</button><button class="btn" onclick="page(1)">下一页</button></div>
@@ -575,7 +576,8 @@ function loadDevices(){
         : (can('maintainer') ? '<button class="btn sm" onclick="event.stopPropagation();grabDiag(\'' + h(x.id) + '\')">抓诊断</button>' : '');
       var del = can('admin') ? ' <button class="btn sm" onclick="event.stopPropagation();delDevice(\'' + h(x.id) + '\')">删除</button>' : '';
       return '<tr onclick="openDevice(\'' + h(x.id) + '\')">' +
-        '<td class="mono">' + h(x.id) + '</td><td>' + h(x.ver) + '</td><td>' +
+        '<td class="mono">' + h(x.id) + '</td><td>' + h(x.ver) + '</td>' +
+        '<td class="hnote">' + h(x.variant || '-') + '</td><td>' +
           (x.extract ? '<span class="pill run">解压中 ' + x.extract.percent + '%</span>'
             : (x.status === '下载中' && x.progress != null
               ? '<span class="pill run">下载中 ' + x.progress + '%</span>' : pill(x.status))) + '</td>' +
