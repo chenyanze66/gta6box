@@ -548,14 +548,8 @@ def claim(device_id: str) -> dict[str, Any]:
 
         if live and not same:
             stale = (slot["last_progress"] or 0) + NO_PROGRESS_STEAL < now
-            # 插队优先；两台都插队时，先被设为插队的优先，避免互相锁死
-            can_bo_preempt = my_boost and (not owner_boost or my_boost_at < owner_boost_at)
-            if can_bo_preempt:
-                preempt(slot["owner"], "boost_preempt")
-                slot = c.execute("SELECT * FROM slot WHERE id = 1").fetchone()
-                live = False
-                same = False
-            elif stale:
+            if stale:
+                # 占着不走（300 秒没进度）才允许接管；插队不打断正在下载的设备
                 preempt(slot["owner"], "stale_preempt")
                 slot = c.execute("SELECT * FROM slot WHERE id = 1").fetchone()
                 live = False
@@ -570,6 +564,34 @@ def claim(device_id: str) -> dict[str, Any]:
                         "retry_after": secrets.randbelow(RETRY_MAX - RETRY_MIN) + RETRY_MIN,
                         "holder_age": round(holder_age, 1), "holder": slot["owner"],
                         "position": pos}
+
+        if not live:
+            # 名额空出来：按「顶歌」规则分配——插队优先（先顶的优先），其次等得最久的优先
+            top = c.execute(
+                "SELECT id, boost, boost_at, queued_at FROM devices "
+                "WHERE queued_at IS NOT NULL AND id <> ? AND last_seen > ? "
+                "ORDER BY boost DESC, "
+                "  CASE WHEN boost = 1 THEN COALESCE(boost_at, 0) ELSE 0 END ASC, "
+                "  COALESCE(queued_at, 0) ASC LIMIT 1",
+                (device_id, now - 120)).fetchone()
+            if top is not None:
+                my = c.execute("SELECT boost, boost_at, queued_at FROM devices WHERE id=?",
+                               (device_id,)).fetchone()
+                my_rank = (0 if my and my["boost"] else 1,
+                           (my["boost_at"] or 0) if my and my["boost"] else 0,
+                           (my["queued_at"] or now))
+                top_rank = (0 if top["boost"] else 1,
+                            (top["boost_at"] or 0) if top["boost"] else 0,
+                            (top["queued_at"] or now))
+                if top_rank < my_rank:
+                    c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?",
+                              (now, device_id))
+                    pos = _waiting_ahead(c, device_id, now) + 1
+                    c.execute("COMMIT")
+                    flush_events()
+                    return {"granted": False, "retry_after": 12,
+                            "holder_age": 0.0, "holder": None, "position": pos,
+                            "waiting_for": top["id"]}
 
         lease = slot["lease"] if same else secrets.token_hex(8)
         c.execute("UPDATE slot SET owner=?, lease=?, acquired_at=COALESCE(?,?), expires_at=?, "
