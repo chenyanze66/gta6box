@@ -219,7 +219,7 @@ public sealed class UpdateEngine
 
         var file = new ManifestFile
         {
-            RelativePath = "payload.zip",
+            RelativePath = "payload-" + ArchiveTag(a.Url) + ".part",
             Size = a.Size,
             Sha256 = a.Sha256,
             Url = a.Url,
@@ -227,10 +227,10 @@ public sealed class UpdateEngine
 
         var have = File.Exists(part) ? new FileInfo(part).Length : 0;
         var fetched = 0L;
-        progress?.Report(new ApplyProgress("download", "payload.zip", have, a.Size, 0, 1));
+        progress?.Report(new ApplyProgress("download", ArchiveLabel(a.Url), have, a.Size, 0, 1));
         fetched = await _source.FetchAsync(file, part, got =>
         {
-            progress?.Report(new ApplyProgress("download", "payload.zip", have + got, a.Size, 0, 1));
+            progress?.Report(new ApplyProgress("download", ArchiveLabel(a.Url), have + got, a.Size, 0, 1));
         }, ct).ConfigureAwait(false);
 
         var len = new FileInfo(part).Length;
@@ -498,6 +498,23 @@ public sealed class UpdateEngine
             if (alsoKeep is not null && string.Equals(name, alsoKeep, StringComparison.OrdinalIgnoreCase)) continue;
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
+    }
+
+    /// <summary>进度里显示的包名：payload.zip / payload-amd.zip。</summary>
+    private static string ArchiveLabel(string url)
+    {
+        try
+        {
+            var name = Path.GetFileName(new Uri(url).AbsolutePath);
+            return string.IsNullOrWhiteSpace(name) ? "运行环境包" : name;
+        }
+        catch { return "运行环境包"; }
+    }
+
+    private static string ArchiveTag(string url)
+    {
+        var name = ArchiveLabel(url);
+        return name.Contains("amd", StringComparison.OrdinalIgnoreCase) ? "amd" : "nvidia";
     }
 
     private static bool SameVersion(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
