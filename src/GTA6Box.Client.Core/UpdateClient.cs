@@ -46,6 +46,7 @@ public sealed class UpdateClient
     private readonly DeviceIdentity _id;
     private readonly Action<string> _log;
     private readonly ApiClient _api;
+    private volatile bool _paused;
 
     public UpdateClient(AppPaths paths, AppConfig cfg, DeviceIdentity id, Action<string> log)
     {
@@ -150,6 +151,14 @@ public sealed class UpdateClient
             return new ClientRun(false, true, null, 0, current, current, 0);
         }
         if (blocked is not null) ClearBlock();
+
+        if (_paused)
+        {
+            _paused = false;
+            _log("已被插队，本次跳过下载，等下一轮");
+            await ReportAsync("paused", current, false, "preempted by admin boost", ct).ConfigureAwait(false);
+            return new ClientRun(false, false, null, 90, current, null, 0);
+        }
 
         _log("开始更新 " + (current ?? "(未安装)") + " -> " + manifest.Latest);
         var source = Source("/f/" + manifest.Latest + "/");
