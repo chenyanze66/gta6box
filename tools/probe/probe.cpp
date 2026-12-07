@@ -317,6 +317,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                 46, 250, 168, 40, h, (HMENU)2, g_inst, nullptr);
         return 0;
     }
+    case WM_CTLCOLOREDIT: {
+        // 深色输入框：背景 #14171A，文字 #ECEFF2
+        HDC dc = (HDC)w;
+        SetBkColor(dc, RGB(20, 23, 26));
+        SetTextColor(dc, RGB(236, 239, 242));
+        static HBRUSH brush = CreateSolidBrush(RGB(20, 23, 26));
+        return (LRESULT)brush;
+    }
     case WM_PAINT:
         PaintWindow(h);
         return 0;
