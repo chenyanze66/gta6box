@@ -8,7 +8,7 @@ param(
     [switch]$Promote,
     [switch]$ConfirmRelease,
     [ValidateSet('full','product')][string]$Scope = 'full',
-    [ValidateSet('strict','severity')][string]$Policy = 'strict'
+    [ValidateSet('strict','severity','block-p1')][string]$Policy = 'strict'
 )
 $ErrorActionPreference = 'Stop'
 Push-Location $Repo
