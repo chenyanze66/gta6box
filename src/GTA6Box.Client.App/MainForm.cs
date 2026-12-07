@@ -3,6 +3,9 @@ using GTA6Box.Core;
 
 namespace GTA6Box.Client.App;
 
+/// <summary>状态行状态机：显示文案只由状态决定，不再靠字符串匹配。</summary>
+public enum StatusKind { Idle, Queued, Downloading, Updating, Ready, Failed }
+
 public sealed class MainForm : GlassForm
 {
     private readonly string _root;
@@ -29,6 +32,8 @@ public sealed class MainForm : GlassForm
     private GlassCard? _logCard;
     private Label? _stateLine;
     private bool _progressActive;
+    /// <summary>状态行状态机：字符串不再作为状态判断依据。</summary>
+    private StatusKind _statusKind = StatusKind.Idle;
     private Panel? _detailsPanel;
     private LinkLabel? _detailsLink;
     private Label? _versionFoot;
@@ -357,16 +362,9 @@ public sealed class MainForm : GlassForm
 
         _version.Text = (paths.ReadCurrent() ?? "(未安装)") +
                         (paths.ReadPrev() is { } prev ? "   上一版 " + prev : "");
-        if (_stateLine is not null)
-        {
-            var cur = paths.ReadCurrent();
-            _stateLine.Text = cur is null ? "正在下载运行环境" : "运行环境已就绪";
-            if (_stateVer is not null)
-            {
-                _stateVer.Text = cur is null ? "" : cur;
-                _stateVer.Location = new Point(32 + _stateLine.PreferredWidth + 10, 233);
-            }
-        }
+        var curPayload = paths.ReadCurrent();
+        if (curPayload is null) SetStatus(StatusKind.Downloading, "正在下载运行环境", null);
+        else SetStatus(StatusKind.Ready, "运行环境已就绪", curPayload);
         if (_versionFoot is not null)
         {
             _versionFoot.Text = "GTA6Box " + UpdateClient.ClientVersion;
@@ -410,6 +408,18 @@ public sealed class MainForm : GlassForm
         _ => record.Status,
     };
 
+    /// <summary>状态行唯一写入口：文本 + 版本 + 颜色都由状态决定。</summary>
+    private void SetStatus(StatusKind kind, string text, string? version)
+    {
+        _statusKind = kind;
+        if (_stateLine is null) return;
+        _stateLine.Text = text;
+        _stateLine.Invalidate();
+        if (_stateVer is null) return;
+        _stateVer.Text = version ?? "";
+        _stateVer.Location = new Point(32 + _stateLine.PreferredWidth + 10, 233);
+    }
+
     /// <summary>外部临时改状态行（全盘扫描进度）。传 null 恢复正常显示。</summary>
     public void SetTransientStatus(string? text)
     {
@@ -451,15 +461,9 @@ public sealed class MainForm : GlassForm
             _progressText!.Visible = true;
             // 正在更新时，状态行不能还显示上一次的「排队中，N 秒后重试」
             _progressActive = true;
-            // 只在状态行还是「排队/重试/空」时才接管，避免覆盖更精确的状态
-            var curText = _stateLine?.Text ?? "";
-            // 只接管「空 / 排队中 / 等待重试」这三类过期文案；失败态等精确信息一律不覆盖
-            if (curText.Length == 0 || curText.StartsWith("排队") || curText.StartsWith("等待重试"))
-            {
-                // 接管状态行时，版本号也一并清空，保持两行一致
-                if (_stateLine is not null) _stateLine.Text = "正在更新运行环境";
-                if (_stateVer is not null) _stateVer.Text = "";
-            }
+            // 状态机驱动：只有「空闲/排队/下载中」才允许被更新进度接管
+            if (_statusKind is StatusKind.Idle or StatusKind.Queued or StatusKind.Downloading)
+                SetStatus(StatusKind.Updating, "正在更新运行环境", null);
             _progressBar.Value = Math.Clamp(pct, 0, 100);
             var label = phase switch
             {
