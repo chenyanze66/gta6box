@@ -19,6 +19,9 @@ public sealed class TrayContext : ApplicationContext
         menu.Items.Add("打开面板", null, (_, _) => ShowForm());
         menu.Items.Add("启动游戏", null, (_, _) => LaunchGame());
         menu.Items.Add("关闭游戏", null, (_, _) => CloseGame());
+        var promptItem = new ToolStripMenuItem("键位提示：" + PromptModeText());
+        promptItem.Click += (_, _) => { CyclePromptMode(); promptItem.Text = "键位提示：" + PromptModeText(); };
+        menu.Items.Add(promptItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => Quit());
 
@@ -755,6 +758,40 @@ public sealed class TrayContext : ApplicationContext
     }
 
     /// <summary>告诉服务端「程序在不在跑」，后台据此显示运行状态。</summary>
+    /// <summary>用户在本机选的键位提示模式（auto/keys/xbox/playstation），空表示跟随云端。</summary>
+    private string PromptModeOverride()
+    {
+        try
+        {
+            var f = Path.Combine(_root, "data", "prompt-mode.txt");
+            return File.Exists(f) ? File.ReadAllText(f).Trim() : "";
+        }
+        catch { return ""; }
+    }
+
+    private string PromptModeText()
+    {
+        var m = PromptModeOverride();
+        return m switch { "auto" => "自动", "keys" => "键盘", "xbox" => "Xbox", "playstation" => "PlayStation", _ => "自动" };
+    }
+
+    /// <summary>托盘里点一下循环切换：自动 → 键盘 → Xbox → PlayStation。</summary>
+    private void CyclePromptMode()
+    {
+        var order = new[] { "auto", "keys", "xbox", "playstation" };
+        var cur = PromptModeOverride();
+        var idx = Array.IndexOf(order, string.IsNullOrEmpty(cur) ? "auto" : cur);
+        var next = order[(idx + 1) % order.Length];
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(_root, "data"));
+            File.WriteAllText(Path.Combine(_root, "data", "prompt-mode.txt"), next);
+            Shell.Log(_root, "键位提示切换为: " + next + "（下次启动游戏生效）");
+            _icon.ShowBalloonTip(3000, "GTA6Box", "键位提示: " + PromptModeText() + "，下次启动游戏生效", ToolTipIcon.Info);
+        }
+        catch { }
+    }
+
     private async Task SendHeartbeatAsync(bool running)
     {
         try
@@ -773,6 +810,14 @@ public sealed class TrayContext : ApplicationContext
                 if (hb.Params is { Count: > 0 })
                     File.WriteAllText(ovFile, System.Text.Json.JsonSerializer.Serialize(hb.Params));
                 else if (File.Exists(ovFile)) File.Delete(ovFile);
+    // 本地手动选择的键位提示优先于云端默认（用户在托盘切过就以本地为准）
+    var pm = PromptModeOverride();
+    if (!string.IsNullOrEmpty(pm))
+    {
+        var cur = File.Exists(ovFile) ? (System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(ovFile)) ?? new()) : new();
+        cur["LARP_PROMPTS"] = pm;
+        File.WriteAllText(ovFile, System.Text.Json.JsonSerializer.Serialize(cur));
+    }
             }
             catch { }
 
