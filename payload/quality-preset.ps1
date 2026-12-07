@@ -34,7 +34,7 @@ $want = [ordered]@{
     rt_directional_shadows       = if ($high) { 'medium' } else { 'default' }
     rt_local_shadows             = if ($high) { 'medium' } else { 'default' }
     # v1.2.0 的帧生成在本机实测不生成帧、反而抖动，默认关闭
-    frame_generation             = 'off'
+    frame_generation             = '3x'
     shadow_alpha_shadow_quality  = if ($high) { 'high' } else { 'medium' }
     reflection_quality           = if ($tiny) { 'low' } else { 'medium' }
     grass_lod                    = if ($tiny) { '0.5' } else { '1' }
