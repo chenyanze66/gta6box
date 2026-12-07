@@ -166,6 +166,10 @@ public sealed class TrayContext : ApplicationContext
             }
 
             var record = await Shell.TickAsync(_root, null).ConfigureAwait(true);
+            if (record is { Status: "updated" })
+            {
+                try { _icon.ShowBalloonTip(6000, "GTA6Box 运行环境已就绪", "已更新到 " + (record.To ?? "") + "，可以启动游戏", ToolTipIcon.Info); } catch { }
+            }
             _form?.RefreshStatus(record);
 
             // 运行时描述：换内核只改 payload 的 runtime.json
@@ -530,6 +534,8 @@ public sealed class TrayContext : ApplicationContext
 
             BeginInvokeOnUi(() =>
             {
+                _extracting = false;
+                try { _form?.SetExtracting(false); } catch { }
                 if (result.Success)
                 {
                     ReportExtract("done", 100, null);

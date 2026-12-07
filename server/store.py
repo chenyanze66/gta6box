@@ -17,6 +17,18 @@ NO_PROGRESS_STEAL = 300
 RETRY_MIN, RETRY_MAX = 60, 180
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS probes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fingerprint TEXT,
+    gpu TEXT,
+    vendor TEXT,
+    cpu TEXT,
+    ram_mb INTEGER,
+    os TEXT,
+    client_ver TEXT,
+    created_at REAL
+);
+
 CREATE TABLE IF NOT EXISTS devices (
     id          TEXT PRIMARY KEY,
     token       TEXT NOT NULL,
@@ -186,6 +198,43 @@ def register(fingerprint: str, client_ver: str | None, payload_ver: str | None,
                   (device_id, now, (code or "").strip().upper()))
         c.execute("COMMIT")
         return {"device_id": device_id, "token": token, "new": True}
+
+
+def check_code(code: str, fingerprint: str) -> dict:
+    """探针用：只判断这个激活码在本机能不能用，不创建设备、不绑定。
+
+    返回 state:
+      unused      码没用过，可以绑定本机
+      same        已绑定本机（重装/换盘），可以直接继续
+      bound       已绑定其它机器
+      disabled    已停用
+      invalid     不存在
+    """
+    normalized = (code or "").strip().upper()
+    if not normalized:
+        return {"state": "invalid", "detail": "激活码为空"}
+    device_id = "dev_" + hashlib.sha256((fingerprint or "").encode("utf-8")).hexdigest()[:10]
+    with db() as c:
+        cr = c.execute("SELECT * FROM codes WHERE code = ?", (normalized,)).fetchone()
+        if not cr:
+            return {"state": "invalid", "detail": "激活码不存在"}
+        if cr["disabled"]:
+            return {"state": "disabled", "detail": "激活码已停用"}
+        if cr["device_id"]:
+            if cr["device_id"] == device_id:
+                return {"state": "same", "device_id": device_id, "detail": "已绑定本机"}
+            return {"state": "bound", "device_id": cr["device_id"], "detail": "已绑定其它机器"}
+        return {"state": "unused", "detail": "可用"}
+
+
+def add_probe(fingerprint: str, gpu: str, vendor: str, cpu: str, ram_mb: int, os_name: str) -> int:
+    """探针上报：只记硬件画像，不建设备、不占激活码。"""
+    with db() as c:
+        cur = c.execute(
+            "INSERT INTO probes (fingerprint, gpu, vendor, cpu, ram_mb, os, created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (fingerprint, gpu, vendor, cpu, ram_mb, os_name, time.time()))
+        return int(cur.lastrowid)
 
 
 CODE_ALPHABET = "ACDEFGHJKLMNPQRTUVWXY34679"
@@ -737,6 +786,18 @@ def _status(row: sqlite3.Row, latest: str | None, now: float, last_kind: str | N
     return "排队"
 
 
+def _gpu_variant(gpu: str) -> str:
+    """按显卡型号判断该设备会拿哪个包（用于后台显示）。"""
+    g = (gpu or "").lower()
+    if any(k in g for k in ("nvidia", "geforce", "rtx", "gtx")):
+        return "nvidia"
+    if any(k in g for k in ("amd", "radeon")):
+        return "amd"
+    if any(k in g for k in ("intel", "arc", "uhd", "iris")):
+        return "unsupported"
+    return "unknown"
+
+
 def devices_page(q: str | None, ver: str | None, status: str | None, page: int, size: int,
                  latest: str | None, client_latest: str | None = None) -> dict[str, Any]:
     now = time.time()
@@ -769,6 +830,7 @@ def devices_page(q: str | None, ver: str | None, status: str | None, page: int, 
             "status": st,
             "platform": row["platform"] or "",
             "gpu": row["gpu"] or "",
+            "variant": _gpu_variant(row["gpu"] or ""),
             "cpu": (row["cpu"] or "") if "cpu" in row.keys() else "",
             "ram_mb": (row["ram_mb"] or 0) if "ram_mb" in row.keys() else 0,
             "host": row["host"] or "",

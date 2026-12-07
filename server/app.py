@@ -225,6 +225,29 @@ def health():
     return {"ok": True, "latest": (m or {}).get("latest"), "time": int(time.time())}
 
 
+@app.post("/api/probe")
+async def api_probe(request: Request):
+    """探针硬件上报（公开接口，只记录不下发）。"""
+    body = await request.json()
+    rid = store.add_probe(
+        str(body.get("fingerprint") or "")[:128],
+        str(body.get("gpu") or "")[:200],
+        str(body.get("vendor") or "")[:16],
+        str(body.get("cpu") or "")[:200],
+        int(body.get("ram_mb") or 0),
+        str(body.get("os") or "")[:64],
+    )
+    return {"ok": True, "id": rid}
+
+
+@app.post("/api/check-code")
+async def api_check_code(request: Request):
+    """探针用：校验激活码能否在本机使用（不创建设备、不消耗码）。"""
+    body = await request.json()
+    result = store.check_code(str(body.get("code") or ""), str(body.get("fingerprint") or ""))
+    return result
+
+
 @app.post("/api/register")
 def api_register(body: RegisterIn):
     if not body.fingerprint.strip():
