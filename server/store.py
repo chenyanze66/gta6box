@@ -495,6 +495,21 @@ def auth(device_id: str, token: str) -> bool:
         return bool(row) and secrets.compare_digest(row["token"], token)
 
 
+def _waiting_ahead(c, device_id: str, now: float) -> int:
+    """排队位置：比我早排队、且还在等的设备数（插队的不计入前面）。"""
+    rows = c.execute("SELECT id, queued_at, boost FROM devices WHERE queued_at IS NOT NULL AND id <> ?",
+                     (device_id,)).fetchall()
+    mine = c.execute("SELECT queued_at FROM devices WHERE id=?", (device_id,)).fetchone()
+    my_at = (mine["queued_at"] if mine else None) or now
+    ahead = 0
+    for r in rows:
+        if r["boost"]:
+            continue
+        if (r["queued_at"] or now) < my_at:
+            ahead += 1
+    return ahead
+
+
 def claim(device_id: str) -> dict[str, Any]:
     now = time.time()
     with db() as c:
@@ -503,28 +518,54 @@ def claim(device_id: str) -> dict[str, Any]:
         live = slot["lease"] is not None and (slot["expires_at"] or 0) > now
         same = live and slot["owner"] == device_id
 
-        me = c.execute("SELECT boost FROM devices WHERE id=?", (device_id,)).fetchone()
+        me = c.execute("SELECT boost, boost_at FROM devices WHERE id=?", (device_id,)).fetchone()
         my_boost = bool(me and me["boost"])
+        my_boost_at = (me["boost_at"] if me else None) or 0
         owner_boost = False
+        owner_boost_at = 0.0
         if slot["owner"]:
-            ob = c.execute("SELECT boost FROM devices WHERE id=?", (slot["owner"],)).fetchone()
+            ob = c.execute("SELECT boost, boost_at FROM devices WHERE id=?", (slot["owner"],)).fetchone()
             owner_boost = bool(ob and ob["boost"])
+            owner_boost_at = (ob["boost_at"] if ob else 0) or 0
+
+        pending_events: list[tuple[str, str]] = []
+
+        def preempt(old_owner: str, why: str) -> None:
+            """抢占：清空名额、给原设备发 paused 指令；事件等事务提交后再写（避免锁库）。"""
+            c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, "
+                      "last_progress=NULL, acquired_at=NULL, bytes_done=0, bytes_total=0 WHERE id=1")
+            c.execute("INSERT INTO instructions (device, kind, created_at) VALUES (?,?,?)",
+                      (old_owner, "paused", now))
+            pending_events.append((why, "抢占 " + str(old_owner)))
+
+        def flush_events() -> None:
+            for kind, detail in pending_events:
+                try:
+                    event(kind, detail, device_id)
+                except Exception:
+                    pass
+            pending_events.clear()
 
         if live and not same:
             stale = (slot["last_progress"] or 0) + NO_PROGRESS_STEAL < now
-            # 管理员把当前设备设为插队（且占用者没插队）→ 直接抢占
-            if my_boost and not owner_boost:
-                event("boost_preempt", "插队抢占了 " + str(slot["owner"]), device_id)
-                c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, "
-                          "last_progress=NULL, acquired_at=NULL, bytes_done=0, bytes_total=0 WHERE id=1")
+            # 插队优先；两台都插队时，先被设为插队的优先，避免互相锁死
+            can_bo_preempt = my_boost and (not owner_boost or my_boost_at < owner_boost_at)
+            if can_bo_preempt:
+                preempt(slot["owner"], "boost_preempt")
                 slot = c.execute("SELECT * FROM slot WHERE id = 1").fetchone()
                 live = False
                 same = False
-            elif not stale:
+            elif stale:
+                preempt(slot["owner"], "stale_preempt")
+                slot = c.execute("SELECT * FROM slot WHERE id = 1").fetchone()
+                live = False
+                same = False
+            else:
                 holder_age = now - (slot["acquired_at"] or now)
                 c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?", (now, device_id))
-                pos = None
+                pos = _waiting_ahead(c, device_id, now) + 1
                 c.execute("COMMIT")
+                flush_events()
                 return {"granted": False,
                         "retry_after": secrets.randbelow(RETRY_MAX - RETRY_MIN) + RETRY_MIN,
                         "holder_age": round(holder_age, 1), "holder": slot["owner"],
@@ -539,10 +580,20 @@ def claim(device_id: str) -> dict[str, Any]:
                    slot["lease"], now, now - NO_PROGRESS_STEAL))
         if c.execute("SELECT changes()").fetchone()[0] == 0:
             c.execute("COMMIT")
-            return {"granted": False, "retry_after": RETRY_MIN + 30, "holder_age": 0.0, "holder": None}
+            flush_events()
+            return {"granted": False, "retry_after": RETRY_MIN + 30, "holder_age": 0.0,
+                    "holder": None, "position": None}
         c.execute("UPDATE devices SET queued_at=NULL WHERE id=?", (device_id,))
+        used_boost = False
+        if my_boost and not same:
+            # 插队只用一次：拿到名额就取消，避免变成永久 VIP
+            c.execute("UPDATE devices SET boost=0, boost_at=NULL WHERE id=?", (device_id,))
+            used_boost = True
+            pending_events.append(("boost_used", "插队生效并自动取消"))
         c.execute("COMMIT")
-        return {"granted": True, "lease": lease, "ttl": LEASE_TTL, "boost": my_boost}
+        flush_events()
+        return {"granted": True, "lease": lease, "ttl": LEASE_TTL, "boost": my_boost,
+                "boost_used": used_boost}
 
 
 def _queue_rows(c, latest: str | None, now: float, online_only: bool = True) -> list:
