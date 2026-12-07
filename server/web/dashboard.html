@@ -80,7 +80,11 @@ button.btn:disabled{opacity:.5;cursor:not-allowed}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:12px;color:var(--muted)}
 code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
-.mini-log{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font:12px/1.5 Consolas,monospace;max-height:200px;overflow:auto;white-space:pre-wrap}</style></head><body>
+.mini-log{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font:12px/1.5 Consolas,monospace;max-height:200px;overflow:auto;white-space:pre-wrap}.tag2{display:inline-block;padding:1px 7px;margin:2px 5px 2px 0;border-radius:6px;background:rgba(255,255,255,.07);font-size:11px;color:#a9b6c4;white-space:nowrap}
+.tag2.gpu{background:rgba(90,220,170,.12);color:#7fe0b8}
+.tag2.ram{background:rgba(120,170,255,.12);color:#9cc0ff}
+.tag2.os{background:rgba(255,255,255,.05);color:#8b99a8}
+</style></head><body>
 <div id="toasts"></div>
 <header>
   <h1>GTA6Box 更新管理</h1>
@@ -88,7 +92,7 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
   <span class="tag err" id="alertBadge" onclick="showTab('events')" style="display:none">告警 0</span>
   <span class="hgap"></span>
   <span class="hnote">最后刷新 <b id="last">--:--:--</b></span>
-  <select id="auto"><option value="1">每 1 秒</option><option value="2">每 2 秒</option><option value="5">每 5 秒</option><option value="30">每 30 秒</option><option value="0">关闭</option></select>
+  <select id="auto"><option value="3">每 3 秒</option><option value="5" selected>每 5 秒</option><option value="10">每 10 秒</option><option value="30">每 30 秒</option><option value="0">关闭</option></select>
   <button class="btn" onclick="tick()">刷新</button>
 </header>
 <nav>
@@ -142,7 +146,8 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
     <button class="btn" onclick="STATE.q=document.getElementById('q').value;STATE.ver=document.getElementById('fVer').value;STATE.status=document.getElementById('fStat').value;STATE.page=1;loadDevices()">筛选</button>
     <span class="grow"></span><span class="hnote" id="devHint"></span>
   </div>
-  <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 240px)"><table>
+  <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 240px)"><table style="table-layout:fixed;width:100%">
+    <colgroup><col style="width:132px"><col style="width:132px"><col style="width:86px"><col style="width:110px"><col style="width:88px"><col><col style="width:88px"><col style="width:132px"></colgroup>
     <thead><tr><th>设备</th><th>版本</th><th>包</th><th>状态</th><th>程序</th><th>平台 / GPU</th><th>最后心跳</th><th>诊断 / 操作</th></tr></thead>
     <tbody id="devBody"></tbody></table></div>
   <div class="pager"><span id="pageInfo"></span><button class="btn" onclick="page(-1)">上一页</button><button class="btn" onclick="page(1)">下一页</button></div>
@@ -575,13 +580,13 @@ function loadDevices(){
         : (can('maintainer') ? '<button class="btn sm" onclick="event.stopPropagation();grabDiag(\'' + h(x.id) + '\')">抓诊断</button>' : '');
       var del = can('admin') ? ' <button class="btn sm" onclick="event.stopPropagation();delDevice(\'' + h(x.id) + '\')">删除</button>' : '';
       return '<tr onclick="openDevice(\'' + h(x.id) + '\')">' +
-        '<td class="mono">' + h(x.id) + '</td><td>' + h(x.ver) + '</td><td>' +
+        '<td class="mono">' + h(x.id) + '</td><td>' + h(x.ver) + '</td>' +
+        '<td class="hnote">' + h(x.variant || '-') + '</td><td>' +
           (x.extract ? '<span class="pill run">解压中 ' + x.extract.percent + '%</span>'
             : (x.status === '下载中' && x.progress != null
               ? '<span class="pill run">下载中 ' + x.progress + '%</span>' : pill(x.status))) + '</td>' +
         '<td>' + (x.app_running ? '<span class="pill ok">运行中</span>' : '<span class="pill">已退出</span>') + '</td>' +
-        '<td class="hnote">' + h(x.platform) + (x.gpu ? ' · ' + h(x.gpu) : '') +
-          (x.cpu ? '<br>' + h(x.cpu) : '') + (x.ram_mb ? ' · ' + (x.ram_mb/1024).toFixed(0) + ' GB' : '') + '</td>' +
+        '<td class="hnote">' + devTags(x) + '</td>' +
         '<td class="hnote">' + fmtAge(x.age) + '</td>' +
         '<td>' + diag + del + '</td></tr>';
     }).join('');
@@ -590,6 +595,31 @@ function loadDevices(){
     document.getElementById('pageInfo').textContent = '第 ' + d.page + ' / ' + pages + ' 页 · 共 ' + d.total + ' 台';
     document.getElementById('devCount').textContent = d.total;
   }).catch(function(e){ toast('err','设备列表加载失败', e.message); });
+}
+function shortGpu(g){
+  if(!g) return '';
+  var s = String(g).split('·')[0].trim();
+  s = s.replace(/NVIDIA\s+/i,'').replace(/AMD\s+/i,'').replace(/GeForce\s+/i,'')
+       .replace(/Radeon\s+/i,'').replace(/Intel\(R\)\s+/i,'').replace(/Graphics/i,'');
+  return s.trim().slice(0, 40);
+}
+function shortCpu(c){
+  if(!c) return '';
+  return String(c).split('/')[0].replace(/\s*\(R\)/g,'').replace(/\s*CPU\s*/i,' ').trim().slice(0, 32);
+}
+function devTags(x){
+  var out = [];
+  var vendor = (x.variant || '').toLowerCase();
+  var gpuClass = vendor === 'amd' ? 'gpu' : (vendor === 'nvidia' ? 'gpu' : '');
+  if(x.gpu) out.push('<span class="tag2 ' + gpuClass + '">' + h(shortGpu(x.gpu)) + '</span>');
+  if(x.cpu) out.push('<span class="tag2">' + h(shortCpu(x.cpu)) + '</span>');
+  if(x.ram_mb) out.push('<span class="tag2 ram">' + (x.ram_mb/1024).toFixed(0) + ' GB</span>');
+  if(x.platform){
+    var os = String(x.platform).replace('Microsoft ','').replace('Windows NT 10.0.','Win').replace('Windows NT ','Win');
+    os = os.split('.')[0];
+    out.push('<span class="tag2 os">' + h(os) + '</span>');
+  }
+  return out.join('');
 }
 function setBoost(id, on){
   api('api/admin/devices/' + encodeURIComponent(id) + '/boost', { method: 'POST', body: { boost: on } })
@@ -1059,7 +1089,7 @@ var timer = setInterval(tick, 1000);
 document.getElementById('auto').onchange = function(){
   clearInterval(timer);
   var s = parseInt(this.value, 10);
-  if (s > 0) timer = setInterval(tick, s * 1000);
+  if (s > 0) timer = setInterval(tick, Math.max(3, s) * 1000);
 };
 if (location.hash) showTab(location.hash.slice(1));
 </script></body></html>
