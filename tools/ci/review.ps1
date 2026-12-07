@@ -8,7 +8,7 @@ param(
     [switch]$SelfTest,
     [switch]$AllowMock,
     [ValidateSet('full','product')][string]$Scope = 'full',
-    [ValidateSet('strict','severity')][string]$Policy = 'strict'
+    [ValidateSet('strict','severity','block-p1')][string]$Policy = 'strict'
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
@@ -151,7 +151,17 @@ $probe = $text.TrimStart($trimChars)
 $hasHeader = $probe.StartsWith('# 代码评审报告')
 
 Write-Host ('[review] P1=' + $p1 + '  P2=' + $p2)
+if ($p2 -gt 0) {
+    $debt = Join-Path $Repo 'reports\ai-review\tech-debt.md'
+    $newItem = (Get-Date -Format 'yyyy-MM-dd HH:mm') + '  ' + $headSha + '  P2=' + $p2 + '  报告=' + (Split-Path $reportPath -Leaf)
+    try { Add-Content -Path $debt -Value $newItem -Encoding UTF8 } catch { }
+}
 if (-not $hasHeader) { Write-Host '[review] 返回内容不是标准报告格式 → 打回'; exit 3 }
+if ($Policy -eq 'block-p1') {
+    if ($p1 -gt 0) { Write-Host '[review] 存在 P1 → 打回'; exit 3 }
+    Write-Host '[review] P1=0，P2 已记录到 tech-debt，按 block-p1 策略放行'
+    exit 0
+}
 if ($p1 -gt 0 -or $p2 -gt 0) { Write-Host '[review] 存在 P1/P2 → 打回'; exit 3 }
 Write-Host '[review] 通过'
 exit 0
