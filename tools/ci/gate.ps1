@@ -24,7 +24,7 @@ function Invoke-GatePush([string[]]$Refs) {
         if ($LASTEXITCODE -ne 0 -or -not $sha) { throw ('取不到 ' + $name + ' 的提交号') }
         $lines += ([guid]::NewGuid().ToString('N') + '|' + $ref + '|' + $sha)
     }
-    Set-Content -Path $guard -Value $lines -Encoding ASCII
+    [IO.File]::WriteAllText($guard, ($lines -join [string][char]10), (New-Object Text.ASCIIEncoding))
     try {
         & git push origin @Refs
         if ($LASTEXITCODE -ne 0) { throw ('git push 失败，退出码 ' + $LASTEXITCODE) }
