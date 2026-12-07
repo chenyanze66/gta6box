@@ -293,7 +293,7 @@ def api_extract(body: ExtractIn):
 def api_heartbeat(body: HeartbeatIn):
     """客户端存活上报：程序启动/心跳时 running=True，退出前 running=False。"""
     _auth(body.device_id, body.token)
-    return store.heartbeat(body.device_id, body.running, body.client_ver)
+    return store.heartbeat(body.device_id, body.running, body.client_ver, body.payload_ver)
 
 
 @app.post("/api/progress")

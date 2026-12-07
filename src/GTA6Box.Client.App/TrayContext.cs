@@ -745,8 +745,20 @@ public sealed class TrayContext : ApplicationContext
             if (string.IsNullOrEmpty(id.DeviceId)) return;
             var cfg = AppConfig.Load(_root);
             using var api = new ApiClient(cfg.Server);
-            await api.HeartbeatAsync(id.DeviceId, id.Token, running,
-                UpdateClient.ClientVersion, CancellationToken.None).ConfigureAwait(false);
+            var hb = await api.HeartbeatAsync(id.DeviceId, id.Token, running,
+                UpdateClient.ClientVersion, paths.ReadCurrent(), CancellationToken.None).ConfigureAwait(false);
+            if (running && hb.NeedUpdate)
+            {
+                if (hb.Position <= 1)
+                {
+                    // 轮到我了：不等轮询，立刻去要名额
+                    _ = Task.Run(async () => { try { await TickAsync().ConfigureAwait(false); } catch { } });
+                }
+                else
+                {
+                    try { _form?.SetTransientStatus("排队中，前面还有 " + (hb.Position - 1) + " 台"); } catch { }
+                }
+            }
         }
         catch { }
     }
