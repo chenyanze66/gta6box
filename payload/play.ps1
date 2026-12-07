@@ -179,7 +179,7 @@ $env:LARP_TRAINER = '1'
 $env:LARP_PROMPTS = 'keyboard'
 # 帧率交给 settings.ini 的 frame_rate（60）：帧生成 4x 才有意义（60 → 240 呈现）
 # 之前写死 0（不设上限）会盖掉设置里的 60，帧生成看起来等于没开
-$env:LARP_FRAME_RATE = '60'
+$env:LARP_FRAME_RATE = '30'
 if ($vramMb -le 8192) { $env:LARP_MFG_UNLOCKER = '1' }
 
 $larpArgs = @('run', ('"' + $title + '"'), '--execute')
