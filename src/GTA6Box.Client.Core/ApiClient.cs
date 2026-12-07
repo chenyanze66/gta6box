@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+﻿using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GTA6Box.Core;
@@ -124,12 +124,18 @@ public sealed class ApiClient : IDisposable
         resp.EnsureSuccessStatusCode();
     }
 
-    public async Task HeartbeatAsync(string deviceId, string token, bool running, string clientVer,
-        CancellationToken ct)
+    public async Task<HeartbeatResult> HeartbeatAsync(string deviceId, string token, bool running,
+        string clientVer, string? payloadVer, CancellationToken ct)
     {
-        var body = new { device_id = deviceId, token, running, client_ver = clientVer };
+        var body = new { device_id = deviceId, token, running, client_ver = clientVer, payload_ver = payloadVer };
         using var resp = await _http.PostAsJsonAsync(_base + "/api/heartbeat", body, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
+        var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<HeartbeatResult>(json) ?? new HeartbeatResult();
+        }
+        catch { return new HeartbeatResult(); }
     }
 
     public async Task<ProgressResponse> ProgressAsync(string deviceId, string token, string lease,
@@ -190,4 +196,14 @@ public sealed class ApiClient : IDisposable
     }
 
     public void Dispose() => _http.Dispose();
+}
+
+
+public sealed class HeartbeatResult
+{
+    [System.Text.Json.Serialization.JsonPropertyName("need_update")] public bool NeedUpdate { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("latest")] public string? Latest { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("position")] public int Position { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("head")] public string? Head { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("retry_after")] public int RetryAfter { get; set; }
 }

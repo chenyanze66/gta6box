@@ -531,12 +531,12 @@ def _queue_order_sql() -> str:
 
 
 def _queue_head(c, now: float, latest: str | None) -> str | None:
-    row = c.execute(_queue_order_sql() + " LIMIT 1", (now - 180, latest)).fetchone()
+    row = c.execute(_queue_order_sql() + " LIMIT 1", (now - 90, latest)).fetchone()
     return row["id"] if row else None
 
 
 def _queue_position(c, device_id: str, now: float, latest: str | None) -> int:
-    rows = c.execute(_queue_order_sql(), (now - 180, latest)).fetchall()
+    rows = c.execute(_queue_order_sql(), (now - 90, latest)).fetchall()
     for i, r in enumerate(rows, 1):
         if r["id"] == device_id:
             return i
