@@ -6,7 +6,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>12</LangVersion>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- WinForms 的 InputLanguage 会请求 zh-CN(2052) 等文化，invariant 模式下会抛 CultureNotFoundException -->
+    <InvariantGlobalization>false</InvariantGlobalization>
     <AssemblyName>gta6box-shell</AssemblyName>
     <RootNamespace>GTA6Box.Client.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
