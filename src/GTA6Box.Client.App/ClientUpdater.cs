@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
 
@@ -19,6 +19,11 @@ public static class ClientUpdater
             var info = manifest.Client;
             if (info is null || string.IsNullOrWhiteSpace(info.Url)) return null;
 
+            if (GTA6Box.Client.Core.GameLauncher.IsRunning())
+            {
+                log("游戏运行中，跳过客户端自更新");
+                return null;
+            }
             var current = UpdateClient.ClientVersion;
             if (Compare(info.Version, current) <= 0) return null;
 
@@ -55,7 +60,22 @@ public static class ClientUpdater
                     resp.EnsureSuccessStatusCode();
                     await using var fs = new FileStream(part, have > 0 ? FileMode.Append : FileMode.Create,
                         FileAccess.Write, FileShare.None, 81920, true);
-                    await resp.Content.CopyToAsync(fs, ct).ConfigureAwait(false);
+                    // 逐块读，30 秒没数据就当作断流，退出本次尝试（外层会续传重试）
+                    await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                    var buf = new byte[81920];
+                    while (true)
+                    {
+                        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        idle.CancelAfter(TimeSpan.FromSeconds(30));
+                        int n;
+                        try { n = await src.ReadAsync(buf, idle.Token).ConfigureAwait(false); }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                        {
+                            throw new TimeoutException("下载 30 秒没有数据，重试");
+                        }
+                        if (n == 0) break;
+                        await fs.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+                    }
                     lastError = null;
                     break;
                 }
@@ -95,19 +115,48 @@ public static class ClientUpdater
     }
 
     /// <summary>等自己退出后替换 exe 再拉起来（Windows 不能覆盖正在运行的 exe）。</summary>
+    /// <summary>等自己退出后替换 exe 再拉起来（Windows 不能覆盖正在运行的 exe）。</summary>
     private static void Apply(string root, string newExe, Action<string> log)
     {
         var oldExe = Environment.ProcessPath ?? Path.Combine(root, "GTA6Box.exe");
-        var psi = new ProcessStartInfo("cmd.exe")
+        var script = Path.Combine(Path.GetTempPath(), "gta6box-selfupdate.cmd");
+        var logFile = Path.Combine(root, "logs", "update.log");
+        try { Directory.CreateDirectory(Path.GetDirectoryName(logFile)!); } catch { }
+        // 关键：循环等待旧进程退出（最多 60 秒），移动成功才启动；失败也不删旧 exe
+        var body = string.Join("\r\n", new[]
         {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            Arguments = "/c ping 127.0.0.1 -n 3 >nul & move /y \"" + newExe + "\" \"" + oldExe
-                        + "\" & start \"\" \"" + oldExe + "\" --tray --root \"" + root + "\"",
-        };
-        Process.Start(psi);
-        log("客户端更新：已安排替换，程序即将重启");
-        Application.Exit();
+            "@echo off",
+            "setlocal",
+            "set NEW=" + newExe,
+            "set OLD=" + oldExe,
+            "set LOG=" + logFile,
+            "for /L %%i in (1,1,60) do (",
+            "  move /y \"%NEW%\" \"%OLD%\" >nul 2>&1 && goto moved",
+            "  ping 127.0.0.1 -n 2 >nul",
+            ")",
+            "echo %date% %time% 替换失败，60 秒内旧进程未退出 >> \"%LOG%\"",
+            "goto start",
+            ":moved",
+            "echo %date% %time% 客户端已替换为 %~nx0 >> \"%LOG%\"",
+            ":start",
+            "start \"\" \"%OLD%\" --tray --root \"" + root + "\"",
+            "del \"%~f0\"",
+        });
+        try { File.WriteAllText(script, body, System.Text.Encoding.Default); } catch { }
+        try
+        {
+            var psi = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                Arguments = "/c \"" + script + "\"",
+            };
+            Process.Start(psi);
+            log("客户端更新：已启动替换脚本，程序即将退出");
+        }
+        catch (Exception ex) { log("客户端更新：启动替换脚本失败 " + ex.Message); }
+        // 立刻退出，让出文件锁；不用 Application.Exit（可能被托盘消息拦）
+        Environment.Exit(0);
     }
 
     private static int Compare(string a, string b)
