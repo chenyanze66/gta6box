@@ -202,6 +202,7 @@ class HeartbeatIn(BaseModel):
     token: str
     running: bool = True
     client_ver: str | None = None
+    payload_ver: str | None = None
 
 
 class RolloutIn(BaseModel):
