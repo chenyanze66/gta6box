@@ -169,6 +169,8 @@ $log = Join-Path $logs 'play.log'
 $env:LARP_CACHE_DIR = $cacheDir
 $env:LARP_DATA_DIR = $dataRoot
 $env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
+# 帧生成后端改用 NVIDIA Streamline（NGX 单队列 #173 / 多倍跳帧 #1905）
+$env:LARP_FG_BACKEND = 'streamline'
 $env:LARP_FSR_PATH = Join-Path $bin 'fsr'
 $env:LARP_DS_TRIGGERS = '1'
 $env:LARP_PROMPTS = 'auto'
