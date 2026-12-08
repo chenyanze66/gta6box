@@ -37,6 +37,9 @@ if ($vramMb -le 0) {
     } catch { }
 }
 # 档位：<=8G 用 Series S；8~10G 用 Series S 但提预算；>=10G 用 Series X（高保真）
+$isNvidia = [bool](Get-Command nvidia-smi -ErrorAction SilentlyContinue)
+# 12GB 及以上放开 60，其余锁 30（锁帧换帧时间稳定）
+$fpsCap = if ($vramMb -ge 12000) { 60 } else { 30 }
 $useS = ($vramMb -le 8192)
 if ($SeriesS) { $useS = $true }
 if ($SeriesX) { $useS = $false }
@@ -102,7 +105,7 @@ if (Test-Path $ovFile) {
 if ($overrides['budget']) { $budget = [string]$overrides['budget'] }
 $iniLines = @(
     '; GTA6Box auto-generated (frame cap + stream budget)',
-    'frame_rate = 60',
+    ('frame_rate = ' + $fpsCap),
     ('stream_budget = ' + $budget)
 )
 Set-Content -Path $ini -Value $iniLines -Encoding ascii
@@ -142,7 +145,7 @@ try {
     if ($b.Width -gt 0 -and $b.Height -gt 0) { $screenW = $b.Width; $screenH = $b.Height }
 } catch { }
 $preset = Join-Path $root 'quality-preset.ps1'
-if (Test-Path $preset) { . $preset -DataRoot $dataRoot -Root $root -VramMb $vramMb -ScreenW $screenW -ScreenH $screenH }
+if (Test-Path $preset) { . $preset -DataRoot $dataRoot -Root $root -VramMb $vramMb -ScreenW $screenW -ScreenH $screenH -Amd:(-not $isNvidia) -Fps $fpsCap }
 
 Write-Host ('显存: ' + $vramMb + ' MB  模式: Xbox Series ' + $(if ($useS) { 'S' } else { 'X' }))
 Write-Host ('日志: ' + (Join-Path $root 'logs\play.log'))
@@ -170,7 +173,7 @@ $env:LARP_CACHE_DIR = $cacheDir
 $env:LARP_DATA_DIR = $dataRoot
 $env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
 # 帧生成后端改用 NVIDIA Streamline（NGX 单队列 #173 / 多倍跳帧 #1905）
-$env:LARP_FG_BACKEND = 'streamline'
+if ($isNvidia) { $env:LARP_FG_BACKEND = 'streamline' } else { Remove-Item Env:LARP_FG_BACKEND -ErrorAction SilentlyContinue }
 $env:LARP_FSR_PATH = Join-Path $bin 'fsr'
 $env:LARP_DS_TRIGGERS = '1'
 $__groot = Split-Path (Split-Path $PSCommandPath -Parent) -Parent
@@ -184,7 +187,7 @@ $env:LARP_TRAINER = '1'
 # 提示文字用键盘按键，不显示手柄图标（F10 里也能改）
 # 帧率交给 settings.ini 的 frame_rate（60）：帧生成 4x 才有意义（60 → 240 呈现）
 # 之前写死 0（不设上限）会盖掉设置里的 60，帧生成看起来等于没开
-$env:LARP_FRAME_RATE = '30'
+$env:LARP_FRAME_RATE = [string]$fpsCap
 if ($vramMb -le 8192) { $env:LARP_MFG_UNLOCKER = '1' }
 
 $larpArgs = @('run', ('"' + $title + '"'), '--execute')
