@@ -631,6 +631,19 @@ def claim(device_id: str) -> dict[str, Any]:
         if not live:
             c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?", (now, device_id))
             head = _queue_head(c, now, latest)
+            # 连续让位：多台队头都静默时一直转到队头是自己或队头是新鲜的
+            for _ in range(8):
+                if head is None or head == device_id:
+                    break
+                hq = c.execute("SELECT queued_at FROM devices WHERE id=?", (head,)).fetchone()
+                if not (hq and hq["queued_at"] and (now - hq["queued_at"]) > STALLED_HEAD_SECS):
+                    break
+                c.execute("UPDATE devices SET queued_at=? WHERE id=?", (now, head))
+                try:
+                    event("head_rotated", "队头 " + head + " 静默超时，移到队尾", head)
+                except Exception:
+                    pass
+                head = _queue_head(c, now, latest)
             if head is not None and head != device_id:
                 pos = _queue_position(c, device_id, now, latest)
                 c.execute("COMMIT")
