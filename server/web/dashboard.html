@@ -109,6 +109,25 @@ tbody tr:hover{background:var(--raised)}
 .tag2.ram{background:rgba(255,255,255,.06);color:var(--sub)}
 .tag2.os{background:transparent;color:var(--mut);border-color:transparent}
 .kpi .v{font-variant-numeric:tabular-nums}
+/* dashboard-v2：unslop 版式（卡片、留白、克制的按钮） */
+body{background:#0f0f10;color:#ededed;font-family:"Microsoft YaHei UI","Segoe UI",system-ui;padding:24px 28px}
+h1,.top h1,.brand{font-size:20px;letter-spacing:.01em}
+.card,.panel,.wrap{background:#141415;border:1px solid rgba(255,255,255,.08);border-radius:12px}
+table{background:#141415;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,.08)}
+thead th{background:#19191b;color:#85858b;font-size:12px;font-weight:500;height:40px;padding:0 14px;letter-spacing:.02em}
+tbody td{height:44px;padding:0 14px;border-top:1px solid rgba(255,255,255,.06);font-size:13px}
+tbody tr:hover td{background:#19191b}
+.pill{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;font-size:12px;background:#1d1d1f;color:#a1a1a6;border:1px solid rgba(255,255,255,.08)}
+.pill.ok,.pill.run{background:rgba(76,195,138,.12);color:#6fce9f;border-color:rgba(76,195,138,.22)}
+.pill.err{background:rgba(229,72,77,.12);color:#e5898c;border-color:rgba(229,72,77,.22)}
+.btn,button{height:30px;padding:0 12px;border-radius:8px;background:#1d1d1f;color:#ededed;border:1px solid rgba(255,255,255,.10);font-size:12px;box-shadow:none;cursor:pointer}
+.btn:hover,button:hover{background:#232325}
+.btn.sm,td button{height:26px;padding:0 10px;font-size:12px}
+input,select{height:32px;background:#1d1d1f;border:1px solid rgba(255,255,255,.10);border-radius:8px;color:#ededed;font-size:13px;padding:0 10px}
+.tag2{border-radius:6px;padding:1px 7px;font-size:11px;background:#1d1d1f;border:1px solid rgba(255,255,255,.08);color:#a1a1a6}
+.tag2.gpu{background:rgba(76,195,138,.10);border-color:rgba(76,195,138,.22);color:#7fd8ae}
+.tabs,.nav a,.nav span{color:#85858b}
+.tabs .active,.nav .active{color:#ededed;border-color:#ededed}
 </style></head><body>
 <div id="toasts"></div>
 <header>

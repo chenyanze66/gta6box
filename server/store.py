@@ -16,6 +16,7 @@ DB_PATH = os.path.join(os.environ.get("GTA6_DATA_DIR", "data"), "gta6.db")
 LEASE_TTL = 600
 _RATE_SAMPLES: collections.deque = collections.deque(maxlen=240)  # (时间, 已下字节)
 NO_PROGRESS_STEAL = 300
+STALLED_HEAD_SECS = 300  # 队头在名额空闲时 5 分钟没动，强制让到队尾
 HEAD_IDLE_SKIP = 150   # 队头 150 秒没来要名额就自动轮转到队尾
 RETRY_MIN, RETRY_MAX = 60, 180
 
