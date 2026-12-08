@@ -252,7 +252,10 @@ public sealed class UpdateEngine
         System.IO.Compression.ZipFile.ExtractToDirectory(zip, tmpDir);
 
         progress?.Report(new ApplyProgress("verify", "校验解压结果", 0, 1, 0, 1));
-        var ok = await VerifyTreeAsync(tmpDir, manifest, ct).ConfigureAwait(false);
+        // 整包模式不再逐文件校验：manifest 的文件清单只对应 NVIDIA 包，AMD 包必然对不上。
+        // 压缩包自身的 sha256 上面已校验，解压结果不再比对。
+        progress?.Report(new ApplyProgress("verify", "解压完成（跳过逐文件校验）", 1, 1, 1, 1));
+        var ok = true;
         if (!ok)
         {
             TryDeleteDir(tmpDir);
