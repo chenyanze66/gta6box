@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+﻿<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>GTA6Box 更新管理</title>
 <style>:root{--bg:#f6f7f9;--panel:#fff;--line:#e5e7eb;--ink:#111827;--muted:#6b7280;--brand:#2563eb;--ok:#15803d;--okbg:#dcfce7;--run:#1d4ed8;--runbg:#dbeafe;--wait:#4b5563;--waitbg:#e5e7eb;--warn:#b45309;--warnbg:#fef3c7;--err:#b91c1c;--errbg:#fee2e2;--radius:10px}
 *{box-sizing:border-box}
@@ -84,50 +84,6 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
 .tag2.gpu{background:rgba(90,220,170,.12);color:#7fe0b8}
 .tag2.ram{background:rgba(120,170,255,.12);color:#9cc0ff}
 .tag2.os{background:rgba(255,255,255,.05);color:#8b99a8}
-/* ===== unslop tokens（按 heydamir/unslop 的 tokens.md 落地）===== */
-:root{
-  --bg:#141415; --card:#19191b; --raised:#232325;
-  --line:rgba(255,255,255,.08);
-  --text:#ededed; --sub:#a1a1a6; --mut:#85858b;
-  --accent:#4cc38a; --neg:#e5484d;
-}
-body{background:var(--bg);color:var(--text);font-family:"Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:none}
-table{font-variant-numeric:tabular-nums;border-collapse:separate;border-spacing:0}
-td,th{height:36px;padding:0 10px;border-bottom:1px solid var(--line);font-size:13px}
-thead th{color:var(--sub);font-weight:500;font-size:12px;letter-spacing:.02em}
-tbody tr:hover{background:var(--raised)}
-.pill{background:var(--raised);color:var(--sub);border:1px solid var(--line);box-shadow:none;font-size:12px}
-.pill.ok{background:rgba(76,195,138,.14);color:#4cc38a;border-color:rgba(76,195,138,.28)}
-.pill.err{background:rgba(229,72,77,.14);color:#e5484d;border-color:rgba(229,72,77,.28)}
-.pill.run{background:var(--raised);color:var(--text);border-color:var(--line)}
-.btn{background:var(--raised);border:1px solid var(--line);color:var(--text);border-radius:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
-.btn:hover{background:#2a2a2d}
-.btn.sm{height:28px;padding:0 12px;font-size:12px}
-.tag2{background:var(--raised);border:1px solid var(--line);color:var(--sub);border-radius:6px;padding:1px 6px}
-.tag2.gpu{background:rgba(76,195,138,.10);color:#7fd8ae;border-color:rgba(76,195,138,.22)}
-.tag2.ram{background:rgba(255,255,255,.06);color:var(--sub)}
-.tag2.os{background:transparent;color:var(--mut);border-color:transparent}
-.kpi .v{font-variant-numeric:tabular-nums}
-/* dashboard-v2：unslop 版式（卡片、留白、克制的按钮） */
-body{background:#0f0f10;color:#ededed;font-family:"Microsoft YaHei UI","Segoe UI",system-ui;padding:24px 28px}
-h1,.top h1,.brand{font-size:20px;letter-spacing:.01em}
-.card,.panel,.wrap{background:#141415;border:1px solid rgba(255,255,255,.08);border-radius:12px}
-table{background:#141415;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,.08)}
-thead th{background:#19191b;color:#85858b;font-size:12px;font-weight:500;height:40px;padding:0 14px;letter-spacing:.02em}
-tbody td{height:44px;padding:0 14px;border-top:1px solid rgba(255,255,255,.06);font-size:13px}
-tbody tr:hover td{background:#19191b}
-.pill{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;font-size:12px;background:#1d1d1f;color:#a1a1a6;border:1px solid rgba(255,255,255,.08)}
-.pill.ok,.pill.run{background:rgba(76,195,138,.12);color:#6fce9f;border-color:rgba(76,195,138,.22)}
-.pill.err{background:rgba(229,72,77,.12);color:#e5898c;border-color:rgba(229,72,77,.22)}
-.btn,button{height:30px;padding:0 12px;border-radius:8px;background:#1d1d1f;color:#ededed;border:1px solid rgba(255,255,255,.10);font-size:12px;box-shadow:none;cursor:pointer}
-.btn:hover,button:hover{background:#232325}
-.btn.sm,td button{height:26px;padding:0 10px;font-size:12px}
-input,select{height:32px;background:#1d1d1f;border:1px solid rgba(255,255,255,.10);border-radius:8px;color:#ededed;font-size:13px;padding:0 10px}
-.tag2{border-radius:6px;padding:1px 7px;font-size:11px;background:#1d1d1f;border:1px solid rgba(255,255,255,.08);color:#a1a1a6}
-.tag2.gpu{background:rgba(76,195,138,.10);border-color:rgba(76,195,138,.22);color:#7fd8ae}
-.tabs,.nav a,.nav span{color:#85858b}
-.tabs .active,.nav .active{color:#ededed;border-color:#ededed}
 </style></head><body>
 <div id="toasts"></div>
 <header>
@@ -191,7 +147,7 @@ input,select{height:32px;background:#1d1d1f;border:1px solid rgba(255,255,255,.1
     <span class="grow"></span><span class="hnote" id="devHint"></span>
   </div>
   <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 240px)"><table style="table-layout:fixed;width:100%">
-    <colgroup><col style="width:150px"><col style="width:130px"><col style="width:70px"><col style="width:96px"><col style="width:80px"><col><col style="width:96px"><col style="width:140px"></colgroup>
+    <colgroup><col style="width:132px"><col style="width:132px"><col style="width:86px"><col style="width:110px"><col style="width:88px"><col><col style="width:88px"><col style="width:132px"></colgroup>
     <thead><tr><th>设备</th><th>版本</th><th>包</th><th>状态</th><th>程序</th><th>平台 / GPU</th><th>最后心跳</th><th>诊断 / 操作</th></tr></thead>
     <tbody id="devBody"></tbody></table></div>
   <div class="pager"><span id="pageInfo"></span><button class="btn" onclick="page(-1)">上一页</button><button class="btn" onclick="page(1)">下一页</button></div>
@@ -492,7 +448,7 @@ function loadOverview(){
     document.getElementById('uninstList').innerHTML = ul || '<div class="empty">还没有卸载记录</div>';
     document.getElementById('covBar').style.width = d.coverage + '%';
     document.getElementById('covSub').textContent = d.updated + ' / ' + d.devices + ' 台已在 ' + (d.latest||'-');
-    document.getElementById('etaText').textContent = d.eta_seconds ? ('剩余约 ' + fmtDur(d.eta_seconds)) : (d.rate_kbps ? ('按 ' + d.rate_kbps + ' KB/s 单槽') : '空闲');
+    document.getElementById('etaText').textContent = d.eta_seconds ? ('剩余约 ' + fmtDur(d.eta_seconds)) : ('按 ' + d.rate_kbps + ' KB/s 单槽');
 
     var vl = '';
     (d.versions || []).forEach(function(v){
@@ -519,7 +475,7 @@ function loadOverview(){
     if (s.busy){
       sb = '<div class="row"><span class="g">' + h(s.owner) + '</span><span class="pill run">下载中 ' + s.percent + '%</span></div>' +
         '<div class="bar" style="margin:8px 0 10px"><i style="width:' + s.percent + '%"></i></div>' +
-        '<div class="row"><span class="g">' + fmtBytes(s.bytes_done) + ' / ' + fmtBytes(s.bytes_total) + ' · ' + (d.rate_kbps ? (d.rate_kbps + ' KB/s') : '计算中') + '</span>' +
+        '<div class="row"><span class="g">' + fmtBytes(s.bytes_done) + ' / ' + fmtBytes(s.bytes_total) + ' · ' + d.rate_kbps + ' KB/s</span>' +
         '<span class="n">' + (d.eta_seconds ? ('剩余 ' + fmtDur(d.eta_seconds)) : '') + '</span></div>' +
         '<div class="row"><span class="g">租约到期</span><span class="n">' + (s.expires_in || 0) + ' 秒后（有进度自动续）</span></div>' +
         '<div style="margin-top:10px"><button class="btn danger" onclick="releaseSlot()">收回名额</button></div>';
@@ -631,7 +587,7 @@ function loadDevices(){
               ? '<span class="pill run">下载中 ' + x.progress + '%</span>' : pill(x.status))) + '</td>' +
         '<td>' + (x.app_running ? '<span class="pill ok">运行中</span>' : '<span class="pill">已退出</span>') + '</td>' +
         '<td class="hnote">' + devTags(x) + '</td>' +
-        '<td class="hnote" style="white-space:nowrap">' + fmtAge(x.age) + '</td>' +
+        '<td class="hnote">' + fmtAge(x.age) + '</td>' +
         '<td>' + diag + del + '</td></tr>';
     }).join('');
     document.getElementById('devBody').innerHTML = rows || '<tr><td colspan="8" class="empty">没有符合条件的设备</td></tr>';
@@ -681,13 +637,12 @@ function loadQueue(){
         ? '<button class="btn sm" onclick="event.stopPropagation();setBoost(\'' + h(x.id) + '\',false)">取消插队</button>'
         : '<button class="btn sm" onclick="event.stopPropagation();setBoost(\'' + h(x.id) + '\',true)">插队</button>';
       return '<tr onclick="openDevice(\'' + h(x.id) + '\')">' +
-        '<td>' + (x.downloading ? '<span class="pill run">下载中</span>'
-          : (x.boost ? '<span class="pill ok">第 ' + x.position + ' 位 · 插队</span>' : ('第 ' + x.position + ' 位'))) + '</td>' +
+        '<td>' + (x.boost ? '<span class="pill ok">第 ' + x.position + ' 位 · 插队</span>' : (x.position + '')) + '</td>' +
         '<td class="mono">' + h(x.id) + (x.host ? ' <span class="hnote">' + h(x.host) + '</span>' : '') + '</td>' +
         '<td>' + h(x.ver) + '</td>' +
         '<td class="hnote">' + fmtAge(x.waiting) + '</td>' +
         '<td>' + (x.app_running ? '<span class="pill ok">运行中</span>' : '<span class="pill">已退出</span>') + '</td>' +
-        '<td>' + (x.downloading ? '<span class="hnote">正在传输</span>' : act) + '</td></tr>';
+        '<td>' + act + '</td></tr>';
     }).join('') : '<tr><td colspan="6" class="empty">在线设备都已是最新版本</td></tr>';
   }).catch(function(e){ toast('err','队列加载失败', e.message); });
 }
