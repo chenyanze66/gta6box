@@ -48,7 +48,7 @@ public sealed class ApiClient : IDisposable
     public ApiClient(string baseUrl, TimeSpan? timeout = null)
     {
         _base = baseUrl.TrimEnd('/');
-        _http = new HttpClient { Timeout = timeout ?? TimeSpan.FromSeconds(30) };
+        _http = new HttpClient { Timeout = timeout ?? TimeSpan.FromSeconds(90) };
     }
 
     private static readonly JsonSerializerOptions Opts = new() { PropertyNameCaseInsensitive = true };
