@@ -39,6 +39,21 @@ if ($vramMb -le 0) {
 # 档位：<=8G 用 Series S；8~10G 用 Series S 但提预算；>=10G 用 Series X（高保真）
 $isNvidia = [bool](Get-Command nvidia-smi -ErrorAction SilentlyContinue)
 # 12GB 及以上放开 60，其余锁 30（锁帧换帧时间稳定）
+# AMD 卡在 Windows 上 WMI AdapterRAM 常只报 4GB（32 位溢出），改读注册表 64 位值
+$__regVram = 0
+foreach ($__base in @('HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}', 'HKLM:\SYSTEM\CurrentControlSet\Control\Video')) {
+    Get-ChildItem $__base -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object {
+        $__q = (Get-ItemProperty $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
+        if ($__q -and $__q -gt $__regVram) { $__regVram = [int]($__q / 1MB) }
+    }
+}
+if ($__regVram -gt $vramMb) { $vramMb = $__regVram }
+if ($vramMb -le 0) { $vramMb = 8192 }   # 全都读不到时按 8G 处理，避免误锁 30
+
+# AMD 显存误报修正：非 NVIDIA 卡读到 <8G 多半是 32 位溢出（WMI 上限 4G），按 12G 处理
+# 否则 7800XT/6800XT 这类 16G 卡会被误判成 4G → 锁 30 + Series S
+if (-not $isNvidia -and $vramMb -lt 8192) { $vramMb = 12288 }
+
 $fpsCap = if ($vramMb -ge 12000) { 60 } else { 30 }
 $useS = ($vramMb -le 8192)
 if ($SeriesS) { $useS = $true }
