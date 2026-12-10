@@ -54,7 +54,8 @@ if ($vramMb -le 0) { $vramMb = 8192 }   # 全都读不到时按 8G 处理，避�
 # 否则 7800XT/6800XT 这类 16G 卡会被误判成 4G → 锁 30 + Series S
 if (-not $isNvidia -and $vramMb -lt 8192) { $vramMb = 12288 }
 
-$fpsCap = if ($vramMb -ge 12000) { 60 } else { 30 }
+# 不锁帧：给官方允许的最高值 1000（等价于不限制，机器能跑多少跑多少）
+$fpsCap = 1000
 $useS = ($vramMb -le 8192)
 if ($SeriesS) { $useS = $true }
 if ($SeriesX) { $useS = $false }
@@ -103,9 +104,18 @@ try {
     if ($cs) { $ramMb = [int]($cs.TotalPhysicalMemory / 1MB) }
 } catch { }
 
-$budget = if ($ramMb -gt 0 -and $ramMb -le 16384) { '2048' }
-          elseif ($vramMb -le 8192) { '2000' }
-          elseif ($vramMb -le 10240) { '3000' } else { '4096' }
+# 流送预算：不再手动压低。8 GB 及以下显存给 4096，其余交给官方自动值。
+# 官方 v1.3.1-rc.3 说明：低于自动值会缺贴图并可能崩溃（0x80000003）。
+# 流送预算：按官方 setup-and-quickstart.md 的显存分档
+#   6 GB 及以下 1500 · 8-10 GB 2500 · 12 GB 3000 · 16 GB+ 默认自动
+# 流送预算（stream_budget）：按官方 setup-and-quickstart.md 分档后 +8G 档微调
+#   6 GB 及以下 1500 · 8-10 GB 2800（官方 2500，此处微调 +12%）· 12 GB 3000 · 16 GB+ 默认
+#   判断是否合适：看 play.log 的 streamed memory refusals，几十万级即正常，千万级说明额度不够
+$budget = if ($vramMb -le 0) { 'default' }
+          elseif ($vramMb -le 6144) { '1500' }
+          elseif ($vramMb -le 10240) { '2800' }
+          elseif ($vramMb -le 12288) { '3200' }
+          else { 'default' }
 
 # 云端下发的启动参数（客户端心跳写入），有就覆盖自动档
 $overrides = @{}
@@ -169,7 +179,18 @@ if ($DryRun) { Write-Host 'DryRun：不启动游戏'; exit 0 }
 # 6) 直接调 larp.exe（不经过 launch.ps1，才好控制帧率上限）
 $title = $Exe
 $cacheDir = $env:LARP_CACHE_DIR
-if (-not $cacheDir) { $cacheDir = Join-Path $env:LOCALAPPDATA 'GTA6Box\cache\larp' }
+if (-not $cacheDir) {
+    # 着色器缓存放安装盘（约 25 GB），不占 C 盘；旧版在 %LOCALAPPDATA%，这里自动迁移一次
+    $installRoot = Split-Path (Split-Path $root -Parent) -Parent
+    if (-not $installRoot) { $installRoot = Split-Path $root -Parent }
+    $cacheDir = Join-Path $installRoot 'cache\larp'
+    $legacy = Join-Path $env:LOCALAPPDATA 'GTA6Box\cache\larp'
+    if ((Test-Path $legacy) -and -not (Test-Path (Join-Path $cacheDir 'pipelines'))) {
+        New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+        & robocopy $legacy $cacheDir /E /XC /XN /XO /NFL /NDL /NJH /NJS /NP | Out-Null
+        Write-Host ('着色器缓存已从 C 盘迁移到: ' + $cacheDir)
+    }
+}
 New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 
 # 老用户缓存迁移：以前缓存在 payload 版本目录里，换到固定目录时别让它白编一遍
