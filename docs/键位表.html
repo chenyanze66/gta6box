@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>GTA6 PC 键位对照表</title>
+<style>
+:root{--bg:#0f1216;--card:#171c22;--line:#26303a;--fg:#e8eef5;--dim:#93a1b0;--hi:#4fd1c5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.65 "Microsoft YaHei",system-ui,sans-serif;padding:40px 28px}
+.wrap{max-width:1080px;margin:0 auto}
+h1{font-size:26px;margin:0 0 6px}
+.sub{color:var(--dim);font-size:13px;margin-bottom:28px}
+h2{font-size:18px;margin:34px 0 12px;padding-left:10px;border-left:3px solid var(--hi)}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--line);font-size:14px}
+th{background:#1d242c;color:var(--dim);font-weight:600;font-size:13px}
+tr:last-child td{border-bottom:0}
+kbd{display:inline-block;min-width:26px;padding:2px 7px;background:#232c36;border:1px solid #33404e;border-bottom-width:2px;border-radius:5px;font:12px/1.6 Consolas,monospace;color:#dbe7f3;text-align:center}
+.note{margin-top:26px;padding:14px 16px;background:#1a2027;border:1px solid var(--line);border-left:3px solid #e0a24a;border-radius:6px;color:#c8d4e0;font-size:13.5px}
+.note b{color:#e0a24a}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+<h1>GTA6 PC 键位对照表</h1>
+<div class="sub">默认布局 · 鼠标键盘 · 依据 larp 官方 controls 配置整理</div>
+
+<h2>一、步行 / 地面行动</h2>
+<table>
+<tr><th style="width:32%">操作</th><th style="width:20%">按键</th><th>说明</th></tr>
+<tr><td>移动</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td>前后左右</td></tr>
+<tr><td>冲刺</td><td><kbd>Shift</kbd></td><td>按住跑</td></tr>
+<tr><td>跳跃</td><td><kbd>Space</kbd></td><td></td></tr>
+<tr><td>蹲下</td><td><kbd>Ctrl</kbd></td><td>按住蹲</td></tr>
+<tr><td>找掩体</td><td><kbd>Q</kbd></td><td>靠近墙体时贴靠</td></tr>
+<tr><td>回头看</td><td><kbd>C</kbd></td><td>按住看身后</td></tr>
+<tr><td>交互 / 拾取</td><td><kbd>E</kbd></td><td>开门、捡东西、对话</td></tr>
+<tr><td>上车 / 下车</td><td><kbd>F</kbd></td><td></td></tr>
+<tr><td>切换视角</td><td><kbd>V</kbd></td><td>第一/第三人称</td></tr>
+<tr><td>特殊能力</td><td><kbd>CapsLock</kbd></td><td>聚焦</td></tr>
+</table>
+
+<h2>二、战斗 / 射击</h2>
+<table>
+<tr><th style="width:32%">操作</th><th style="width:20%">按键</th><th>说明</th></tr>
+<tr><td>瞄准</td><td><kbd>Z</kbd></td><td>按住进入瞄准</td></tr>
+<tr><td>开火</td><td><kbd>X</kbd></td><td>也可用鼠标左键</td></tr>
+<tr><td>武器轮盘</td><td><kbd>Tab</kbd></td><td>按住转盘选武器</td></tr>
+<tr><td>换弹</td><td><kbd>R</kbd></td><td></td></tr>
+<tr><td>近战</td><td><kbd>鼠标左键</kbd></td><td>空手时出拳</td></tr>
+</table>
+
+<h2>三、开车 / 摩托 / 船</h2>
+<table>
+<tr><th style="width:32%">操作</th><th style="width:20%">按键</th><th>说明</th></tr>
+<tr><td>油门</td><td><kbd>W</kbd></td><td></td></tr>
+<tr><td>刹车 / 倒车</td><td><kbd>S</kbd></td><td></td></tr>
+<tr><td>左转 / 右转</td><td><kbd>A</kbd><kbd>D</kbd></td><td></td></tr>
+<tr><td>手刹 / 氮气</td><td><kbd>鼠标左键</kbd><kbd>鼠标右键</kbd></td><td>对应手柄 LB / RB</td></tr>
+<tr><td>车身倾斜</td><td><kbd>Shift</kbd><kbd>Ctrl</kbd></td><td>摩托、特技车用</td></tr>
+<tr><td>上下车</td><td><kbd>F</kbd></td><td></td></tr>
+<tr><td>喇叭（可选）</td><td><kbd>G</kbd></td><td>需在 controls.ini 里开</td></tr>
+<tr><td>大灯（可选）</td><td><kbd>H</kbd></td><td>需在 controls.ini 里开</td></tr>
+</table>
+
+<h2>四、开飞机 / 直升机</h2>
+<table>
+<tr><th style="width:32%">操作</th><th style="width:24%">按键</th><th>说明</th></tr>
+<tr><td>油门增加</td><td><kbd>Num +</kbd></td><td>也可用鼠标左键</td></tr>
+<tr><td>油门减少</td><td><kbd>Num -</kbd></td><td>也可用鼠标右键</td></tr>
+<tr><td>机头向下</td><td><kbd>W</kbd> / <kbd>Num 8</kbd></td><td>俯冲</td></tr>
+<tr><td>机头向上</td><td><kbd>S</kbd> / <kbd>Num 5</kbd></td><td>拉升</td></tr>
+<tr><td>左滚 / 右滚</td><td><kbd>A</kbd><kbd>D</kbd> / <kbd>Num 4</kbd><kbd>Num 6</kbd></td><td></td></tr>
+<tr><td>左偏航 / 右偏航</td><td><kbd>Q</kbd><kbd>E</kbd> / <kbd>Num 7</kbd><kbd>Num 9</kbd></td><td>直升机转向</td></tr>
+<tr><td>开火</td><td><kbd>Space</kbd> / <kbd>Num 0</kbd></td><td>武装载具</td></tr>
+<tr><td>起落架</td><td><kbd>G</kbd></td><td></td></tr>
+</table>
+<div class="note">小键盘按键需要 <b>NumLock</b> 处于开启状态。飞行键位只在驾驶座生效，地面角色的键位不受影响。</div>
+
+<h2>五、菜单与工具</h2>
+<table>
+<tr><th style="width:32%">功能</th><th style="width:20%">按键</th><th>说明</th></tr>
+<tr><td>地图</td><td><kbd>M</kbd></td><td></td></tr>
+<tr><td>暂停菜单</td><td><kbd>P</kbd></td><td></td></tr>
+<tr><td>系统菜单</td><td><kbd>Esc</kbd></td><td></td></tr>
+<tr><td>修改器菜单</td><td><kbd>F5</kbd></td><td>Kerosene：传送、刷车、刷人、天气、脱衣等</td></tr>
+<tr><td>画面与设置</td><td><kbd>F10</kbd></td><td>分辨率、帧生成、画质、键位方案</td></tr>
+</table>
+
+<h2>六、方向键（D-Pad 映射）</h2>
+<table>
+<tr><th style="width:32%">手柄方向键</th><th style="width:20%">键盘</th><th>作用</th></tr>
+<tr><td>上 / 下</td><td><kbd>↑</kbd><kbd>↓</kbd></td><td>手机、快捷菜单</td></tr>
+<tr><td>左 / 右</td><td><kbd>←</kbd><kbd>→</kbd></td><td>切换武器、电台</td></tr>
+</table>
+
+<div class="note">
+<b>建议：</b>如果开车时希望用 <kbd>Shift</kbd>/<kbd>Ctrl</kbd> 做车身倾斜、鼠标左右键做手刹与氮气，需要开启「键盘驾驶」。
+在 Larp 目录下把 <b>controls.example.ini</b> 复制成 <b>controls.ini</b>，把 <b>keyboard_driving</b> 改成 <b>1</b> 即可。
+</div>
+</div></body></html>
