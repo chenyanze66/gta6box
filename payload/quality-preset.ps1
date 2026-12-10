@@ -1,59 +1,83 @@
 ﻿param(
-    [Parameter(Mandatory)][string]$DataRoot,
-    [Parameter(Mandatory)][string]$Root,
+    [string]$DataRoot = '',
+    [string]$Root = '',
     [int]$VramMb = 0,
     [int]$ScreenW = 1920,
     [int]$ScreenH = 1080,
-    [switch]$Amd,
-    [int]$Fps = 30
+    [int]$Fps = 0,
+    [switch]$Amd
 )
 
-# 画质预设：1080p + 低纹理，但阴影给到 medium（低阴影会出现方块状锯齿）
-$cfgDir = Join-Path $DataRoot '7952987A'
-New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
-$cfgFile = Join-Path $cfgDir 'settings.ini'
+# 画面预设：按显存分档，只补缺失项，不覆盖用户已调好的值
+#   强制重写：环境变量 LARP_PRESET_OVERWRITE=1，或 options.ini 里 preset_overwrite = 1
+
+# settings.ini 可能在 DataRoot 下，也可能在 <DataRoot>\<游戏ID>\ 下
+$cfgFile = Join-Path $DataRoot 'settings.ini'
 if (-not (Test-Path $cfgFile)) {
-    $payloadCfg = Join-Path $Root 'data\7952987A\settings.ini'
-    if (Test-Path $payloadCfg) { Copy-Item $payloadCfg $cfgFile -Force }
+    $sub = Get-ChildItem $DataRoot -Directory -ErrorAction SilentlyContinue |
+           Where-Object { Test-Path (Join-Path $_.FullName 'settings.ini') } |
+           Select-Object -First 1
+    if ($sub) { $cfgFile = Join-Path $sub.FullName 'settings.ini' }
 }
-if (-not (Test-Path $cfgFile)) { Write-Host '画质预设：没有 settings.ini，跳过'; return }
+if (-not (Test-Path $cfgFile)) { Write-Host 'settings.ini 不存在，跳过预设'; return }
 
 $tiny = $VramMb -le 8192
-$mid = ($VramMb -gt 8192) -and ($VramMb -le 10240)
+$mid  = ($VramMb -gt 8192) -and ($VramMb -le 10240)
 $high = $VramMb -gt 10240
+
 $want = [ordered]@{
-    resolution                   = if ($high -and $ScreenW -ge 2560) { '2560x1440' } else { '1920x1080' }
-    frame_rate                   = [string]$Fps
-    upscaler                     = if ($Amd) { 'fsr' } else { 'dlss' }
-    upscaler_mode                = 'performance'
-    texture_quality              = 'low'
-    texture_streaming_quality    = 'low'
-    graphics_quality_preset      = '2'
-    directional_shadow_quality   = 'high'
-    local_shadow_quality         = 'high'
-    shadow_soft_shadows          = 'high'
-    # Larp 的非光追阴影有黑框/方块伪影，开光追太阳阴影可消除（10GB+ 才给）
-    rt_directional_shadows       = if ($high) { 'medium' } else { 'default' }
-    rt_local_shadows             = 'default'
-    # 方块阴影/暗斑：补全其余光追阴影开关，并抬高屏幕空间与高度阴影
-    rt_lod_light_shadows         = 'default'
-    rt_dynamic_shadows           = 'default'
-    directional_screen_space_shadow_quality = if ($high) { 'high' } else { 'default' }
-    world_height_shadow_quality  = if ($high) { 'high' } else { 'default' }
-    # v1.2.0 的帧生成在本机实测不生成帧、反而抖动，默认关闭
-    frame_generation             = if ($Amd) { '2x' } else { '3x' }
-    shadow_alpha_shadow_quality  = if ($high) { 'high' } else { 'medium' }
-    reflection_quality           = 'low'
-    grass_lod                    = '0.5'
+    resolution                = if ($high -and $ScreenW -ge 2560) { '2560x1440' } else { '1920x1080' }
+    upscaler                  = if ($Amd) { 'fsr' } else { 'dlss' }
+    upscaler_mode             = if ($high) { 'balanced' } elseif ($mid) { 'performance' } else { 'performance' }
+    upscaler_sharpening       = '0.3'
+    frame_generation          = if ($tiny -or $Amd) { '2x' } else { '3x' }
+    frame_generator           = if ($tiny -or $Amd) { 'fsr' } else { 'dlss' }
+    texture_quality           = if ($high) { 'medium' } else { 'low' }
+    texture_streaming_quality = 'default'
+    graphics_quality_preset   = '2'
+    directional_shadow_quality = if ($high) { 'high' } else { 'medium' }
+    local_shadow_quality      = if ($high) { 'high' } else { 'medium' }
+    shadow_soft_shadows       = if ($high) { 'high' } else { 'medium' }
+    rt_directional_shadows    = if ($high) { 'medium' } else { 'default' }
+    rt_local_shadows          = 'default'
+    rt_lod_light_shadows      = 'default'
+    rt_dynamic_shadows        = 'default'
+    reflection_quality        = 'low'
+    grass_lod                 = if ($high) { '0.5' } else { '0.35' }
+    object_detail_distance    = if ($high) { '0.5' } else { '0.35' }
+    small_cull_threshold      = if ($high) { '2' } else { '4' }
+    map_msaa                  = 'off'
 }
+
 $text = Get-Content $cfgFile -Raw
+
+# 强制覆盖开关
+$force = $env:LARP_PRESET_OVERWRITE -eq '1'
+if (-not $force) {
+    $optFile = Join-Path $Root 'options.ini'
+    if (Test-Path $optFile) {
+        foreach ($line in (Get-Content $optFile -ErrorAction SilentlyContinue)) {
+            $kv = $line.Trim() -split '=', 2
+            if ($kv.Count -eq 2 -and $kv[0].Trim() -eq 'preset_overwrite' -and $kv[1].Trim() -eq '1') { $force = $true; break }
+        }
+    }
+}
+
+$added = 0
+$overwritten = 0
 foreach ($k in $want.Keys) {
     $pattern = '(?m)^' + [regex]::Escape($k) + ' = .*$'
     if ($text -match $pattern) {
-        $text = [regex]::Replace($text, $pattern, ($k + ' = ' + $want[$k]))
+        if ($force) {
+            $text = [regex]::Replace($text, $pattern, ($k + ' = ' + $want[$k]))
+            $overwritten++
+        }
     } elseif ($text -match '(?m)^\[picture\]') {
         $text = [regex]::Replace($text, '(?m)^(\[picture\])', ('$1' + [Environment]::NewLine + $k + ' = ' + $want[$k]), 1)
+        $added++
     }
 }
 Set-Content -Path $cfgFile -Value $text -Encoding UTF8 -NoNewline
-Write-Host ('画质预设: 1920x1080 / ' + $want['upscaler_mode'] + ' / 纹理 ' + $want['texture_quality'] + ' / 阴影 ' + $want['directional_shadow_quality'])
+
+Write-Host ('画质预设: 模式 ' + $want['upscaler_mode'] + ' / 纹理 ' + $want['texture_quality'] + ' / 帧生成 ' + $want['frame_generation'] + ' (' + $want['frame_generator'] + ')')
+Write-Host ('预设写入: 新增 ' + $added + ' 项，覆盖 ' + $overwritten + ' 项' + $(if ($force) { '（强制模式）' } else { '（仅补缺失，保留用户设置）' }))

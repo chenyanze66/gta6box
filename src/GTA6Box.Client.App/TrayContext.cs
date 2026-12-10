@@ -10,6 +10,7 @@ public sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _icon;
     private readonly System.Windows.Forms.Timer _timer;
     private MainForm? _form;
+    private PerformanceWatcher? _perf;
     private bool _busy;
 
     public TrayContext(string root, bool showOnStart = false)
@@ -53,6 +54,9 @@ public sealed class TrayContext : ApplicationContext
             await TickAsync().ConfigureAwait(false);
         };
         first.Start();
+
+        // 帧数自检：读 play.log 尾部，呈现帧低于 60 时提示一次
+        _perf = new PerformanceWatcher(_root, msg => _icon.ShowBalloonTip(8000, "GTA6Box 帧数偏低", msg, ToolTipIcon.Warning));
 
         _icon.ShowBalloonTip(4000, "GTA6Box", "后台运行中，会自动同步更新", ToolTipIcon.Info);
         if (showOnStart) ShowForm();
@@ -842,6 +846,66 @@ public sealed class TrayContext : ApplicationContext
             }
         }
         catch { }
+    }
+
+
+    /// <summary>清理旧着色器缓存：只删与当前显卡/驱动不匹配的旧 pipelines 目录，保留正在用的那个。</summary>
+    private void CleanOldShaderCache()
+    {
+        try
+        {
+            var installRoot = Path.GetFullPath(Path.Combine(_root, "..", ".."));
+            var cacheRoot = Path.Combine(installRoot, "cache", "larp");
+            if (!Directory.Exists(cacheRoot))
+                cacheRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GTA6Box", "cache", "larp");
+            var pipeDir = Path.Combine(cacheRoot, "pipelines");
+            if (!Directory.Exists(pipeDir))
+            {
+                MessageBox.Show("还没有着色器缓存，不需要清理。", "GTA6Box");
+                return;
+            }
+
+            var dirs = new DirectoryInfo(pipeDir).GetDirectories("blobs-*")
+                .OrderByDescending(d => d.LastWriteTimeUtc)
+                .ToList();
+            if (dirs.Count <= 1)
+            {
+                MessageBox.Show("只有一份缓存（正在使用），不需要清理。", "GTA6Box");
+                return;
+            }
+
+            // 最新的那份是当前在用的，其余是换显卡/换驱动留下的旧缓存
+            var keep = dirs[0];
+            var old = dirs.Skip(1).ToList();
+            long bytes = 0;
+            foreach (var d in old)
+                bytes += d.EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+            var gb = bytes / 1024.0 / 1024 / 1024;
+
+            var msg = "保留：" + keep.Name.Substring(0, Math.Min(48, keep.Name.Length)) + "…\n"
+                    + "删除：" + old.Count + " 份旧缓存，约 " + gb.ToString("F2") + " GB\n\n"
+                    + "这些是之前换显卡或换驱动时留下的，删掉不影响现在使用（下次需要会重新编译）。\n\n确定清理？";
+            if (MessageBox.Show(msg, "清理旧着色器缓存", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            var freed = 0L;
+            foreach (var d in old)
+            {
+                try
+                {
+                    var size = d.EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+                    d.Delete(true);
+                    freed += size;
+                }
+                catch { }
+            }
+            Shell.Log(_root, "清理旧着色器缓存：释放 " + (freed / 1024.0 / 1024 / 1024).ToString("F2") + " GB");
+            MessageBox.Show("已清理，释放 " + (freed / 1024.0 / 1024 / 1024).ToString("F2") + " GB。", "GTA6Box");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("清理失败：" + ex.Message, "GTA6Box");
+        }
     }
 
     private void Quit()

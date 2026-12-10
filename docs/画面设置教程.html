@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GTA6 画面设置教程</title>
+<style>
+:root{--bg:#0e1116;--card:#171c23;--line:#242d38;--fg:#e7eef6;--dim:#8d9bab;--ok:#4fd1c5;--warn:#e0a24a;--bad:#e06c6c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 "Microsoft YaHei",system-ui,sans-serif;padding:36px 20px 60px}
+.wrap{max-width:1000px;margin:0 auto}
+h1{font-size:25px;margin:0 0 6px}
+.sub{color:var(--dim);font-size:13px;margin-bottom:26px}
+h2{font-size:18px;margin:34px 0 12px;padding-left:10px;border-left:3px solid var(--ok)}
+h3{font-size:15px;margin:20px 0 8px;color:#c9d6e4}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:6px}
+th,td{padding:10px 13px;text-align:left;border-bottom:1px solid var(--line);font-size:13.5px;vertical-align:top}
+th{background:#1c232c;color:var(--dim);font-weight:600}
+tr:last-child td{border-bottom:0}
+code{background:#20283296;padding:1px 6px;border-radius:4px;font:12.5px Consolas,monospace;color:#9fe8df}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:10px 0}
+.box.ok{border-left:3px solid var(--ok)}
+.box.warn{border-left:3px solid var(--warn)}
+.box.bad{border-left:3px solid var(--bad)}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;margin-right:6px}
+.t1{background:#1f4a46;color:#7fe3d8}.t2{background:#4a3d1f;color:#f0c674}.t3{background:#472626;color:#f09a9a}
+ul{margin:6px 0;padding-left:20px}li{margin:4px 0}
+.small{color:var(--dim);font-size:12.5px}
+</style></head><body><div class="wrap">
+
+<h1>GTA6 画面设置教程</h1>
+<div class="sub">按你的显卡和喜好调，不用懂技术 · 游戏内按 <code>F10</code> 打开设置</div>
+
+<h2>一、先搞懂三件事</h2>
+<div class="box ok">
+<b>1. 上采样（Upscaler）</b> —— 决定「清楚」还是「流畅」<br>
+游戏不会真的按你的分辨率渲染，而是先渲染一个低分辨率的画面，再放大。<br>
+档位越靠前越清楚（也越卡），越靠后越流畅（也越糊）。
+</div>
+<div class="box ok">
+<b>2. 帧生成（Frame Generation）</b> —— 决定「顺滑不爽滑」<br>
+显卡额外「猜」出中间的帧，让画面看起来更流畅。<br>
+2 倍 = 每帧补 1 帧，3 倍 = 每帧补 2 帧。<b>基础帧越低，补出来的画面越糊。</b>
+</div>
+<div class="box ok">
+<b>3. 画质项</b> —— 决定「细节多不多」<br>
+纹理、阴影、反射这些，直接吃显存和显卡性能。
+</div>
+
+<h2>二、按你的显存选档（最重要）</h2>
+<table>
+<tr><th style="width:22%">显存</th><th style="width:26%">上采样</th><th style="width:18%">帧生成</th><th>说明</th></tr>
+<tr><td>16 GB 以上<br><span class="small">4070Ti / 5070Ti / 7800XT</span></td><td><code>quality</code> 或 <code>balanced</code></td><td>3 倍</td><td>可以开高画质，帧数也够</td></tr>
+<tr><td>12 GB<br><span class="small">5070 / 4070</span></td><td><code>balanced</code></td><td>3 倍</td><td>平衡档最好用，画质帧数兼顾</td></tr>
+<tr><td>8 GB<br><span class="small">5050 / 4060 / 3050</span></td><td><code>performance</code></td><td>2 倍</td><td>开 3 倍会更糊，纹理不能开高</td></tr>
+<tr><td>6 GB 以下</td><td><code>ultra performance</code></td><td>2 倍</td><td>能跑就行，别追求画质</td></tr>
+</table>
+
+<h2>三、上采样档位对照</h2>
+<table>
+<tr><th style="width:24%">档位</th><th style="width:18%">实际渲染</th><th>适合谁</th></tr>
+<tr><td><code>native</code></td><td>100%</td><td>不放大，最清楚也最卡</td></tr>
+<tr><td><code>quality</code></td><td>约 67%</td><td>画质优先，能接受帧数低一点</td></tr>
+<tr><td><code>balanced</code></td><td>约 58%</td><td><span class="tag t1">推荐</span>大多数人的平衡点</td></tr>
+<tr><td><code>performance</code></td><td>约 50%</td><td>8 GB 卡首选</td></tr>
+<tr><td><code>ultra performance</code></td><td>约 33%</td><td>小显存或老显卡保帧数</td></tr>
+</table>
+<div class="box warn">
+在 1080p 下，<code>performance</code> 实际只渲染 960×540 再放大，会有明显涂抹感。<br>
+如果觉得糊，往上提一档（balanced / quality），帧数会掉 10-20%。
+</div>
+
+<h2>四、锐化：治「糊」的关键</h2>
+<table>
+<tr><th style="width:30%">设置项</th><th style="width:20%">推荐值</th><th>作用</th></tr>
+<tr><td>上采样锐化<br><span class="small">upscaler_sharpening</span></td><td><code>0.2</code> ~ <code>0.4</code></td><td>让放大后的画面边缘更利。太高会把噪点也放大，出现"满屏颗粒"</td></tr>
+<tr><td>高级锐化<br><span class="small">sharpen_intensity</span></td><td><code>0.25</code></td><td>第二道锐化，一般保持低值</td></tr>
+</table>
+<div class="box bad">
+<b>别开太高：</b>锐化调到 0.6 以上，暗部噪点会被放大，看起来像蒙了一层沙子。<br>
+觉得糊应该「提高上采样档位」，而不是「加锐化」。
+</div>
+
+<h2>五、画质项：哪些最吃性能</h2>
+<table>
+<tr><th style="width:28%">设置项</th><th style="width:20%">吃性能</th><th>建议</th></tr>
+<tr><td>纹理质量<br><span class="small">texture_quality</span></td><td><span class="tag t3">吃显存</span></td><td>8 GB 卡最多 <code>medium</code>，开了会爆显存导致模型变糊、甚至崩溃</td></tr>
+<tr><td>光追方向光阴影<br><span class="small">rt_directional_shadows</span></td><td><span class="tag t3">很吃</span></td><td>帧数不够就关（<code>default</code>），画面差别没想象中大</td></tr>
+<tr><td>阴影质量<br><span class="small">directional/local_shadow_quality</span></td><td><span class="tag t2">中等</span></td><td><code>medium</code> 足够，<code>high</code> 收益很小</td></tr>
+<tr><td>反射质量<br><span class="small">reflection_quality</span></td><td><span class="tag t2">中等</span></td><td><code>low</code> 或 <code>medium</code></td></tr>
+<tr><td>体积光/雾<br><span class="small">volumetrics_quality</span></td><td><span class="tag t2">中等</span></td><td>夜景吃性能，卡就调低</td></tr>
+<tr><td>草地密度<br><span class="small">grass_lod</span></td><td><span class="tag t2">中等</span></td><td><code>0.5</code> 是比较好的平衡</td></tr>
+<tr><td>物体细节距离<br><span class="small">object_detail_distance</span></td><td><span class="tag t3">影响帧数大</span></td><td><code>0.5</code>，越小远处物件越早消失，但帧数提升明显</td></tr>
+<tr><td>小物件剔除<br><span class="small">small_cull_threshold</span></td><td><span class="tag t3">影响帧数大</span></td><td><code>2</code>，小物件不画，帧数提升明显</td></tr>
+</table>
+
+<h2>六、三套现成配置（直接照抄）</h2>
+
+<h3>配置 A：流畅优先（8 GB 卡 / 想要 40+ 帧）</h3>
+<div class="box">
+<code>upscaler = dlss</code> · <code>upscaler_mode = performance</code><br>
+<code>frame_generation = 2x</code> · <code>upscaler_sharpening = 0.3</code><br>
+<code>texture_quality = low</code> · <code>texture_detail = 1 level down</code><br>
+<code>rt_directional_shadows = default</code> · <code>object_detail_distance = 0.5</code> · <code>small_cull_threshold = 2</code>
+</div>
+
+<h3>配置 B：平衡（12 GB 卡 / 推荐大多数）</h3>
+<div class="box">
+<code>upscaler = dlss</code> · <code>upscaler_mode = balanced</code><br>
+<code>frame_generation = 3x</code> · <code>upscaler_sharpening = 0.3</code><br>
+<code>texture_quality = medium</code> · <code>texture_detail = full</code><br>
+<code>rt_directional_shadows = medium</code> · <code>object_detail_distance = 0.5</code>
+</div>
+
+<h3>配置 C：画质优先（16 GB 卡 / 不介意 30 帧）</h3>
+<div class="box">
+<code>upscaler = dlss</code> · <code>upscaler_mode = quality</code><br>
+<code>frame_generation = 3x</code> · <code>upscaler_sharpening = 0.2</code><br>
+<code>texture_quality = high</code> · <code>texture_detail = full</code><br>
+<code>rt_directional_shadows = high</code>
+</div>
+
+<h2>七、常见问题</h2>
+<table>
+<tr><th style="width:34%">现象</th><th>怎么办</th></tr>
+<tr><td>画面糊、看不清远处</td><td>上采样往上提一档（performance → balanced），锐化保持 0.3 左右</td></tr>
+<tr><td>满屏颗粒感</td><td>锐化降到 0.2 以下；F10 里把「胶片颗粒」关掉</td></tr>
+<tr><td>帧数忽高忽低</td><td>帧生成会放大波动，把帧生成改成 2x 或关掉试试</td></tr>
+<tr><td>人物/建筑变成一团乱块</td><td>显存爆了：纹理质量降到 low，分辨率降到 1080p，重启游戏</td></tr>
+<tr><td>游戏卡死、关不掉</td><td>任务管理器结束 larp.exe（Ctrl+Shift+Esc）</td></tr>
+<tr><td>玩着玩着没声音</td><td>音频设备被切换了，重启游戏；别在游戏里插拔耳机</td></tr>
+<tr><td>帧数始终上不去</td><td>看左上角 draws 数值，超过 6000 就是场景太重，降低物体细节距离</td></tr>
+</table>
+
+<h2>八、这些别乱动</h2>
+<div class="box bad">
+<ul>
+<li><code>resolution</code> 别超过显示器实际分辨率</li>
+<li><code>frame_rate</code> 建议 60，不要设 0（不锁帧会剧烈波动）</li>
+<li><code>sync_interval</code> 保持默认</li>
+<li>不确定的项保持 <code>default</code>，程序会自动按显卡选合适值</li>
+</ul>
+</div>
+
+<div class="box ok" style="margin-top:26px">
+<b>一句话原则：</b>先保帧数（上采样 + 帧生成），再谈画质（纹理 + 阴影）。<br>
+帧数低于 45 的时候，画质调得再高也只是"看得清的幻灯片"。
+</div>
+
+</div></body></html>
