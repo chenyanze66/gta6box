@@ -165,5 +165,35 @@ for ($i = 0; $i -lt $all.Count; $i++) {
     }
 }
 Say ('[swap] backups_kept=' + [Math]::Min($KeepBackups, $all.Count) + ' removed=' + $removed)
+
+# 7) install-root check runs on the success path by itself: nobody should have to remember it.
+#    If it fails, the swap is not a success -> roll back.
+$verify = Join-Path $PSScriptRoot 'verify-install.ps1'
+if ((Test-Path $verify) -and -not $DryRun) {
+    Say '[swap] verify_install_begin'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $verify -Root $InstallRoot -MainExe $MainExeName | ForEach-Object { Say ('  ' + $_) }
+    $vrc = $LASTEXITCODE
+    Say ('[swap] verify_install_rc=' + $vrc)
+    if ($vrc -ne 0) {
+        Say '[swap] FAIL verify_install_failed -> rollback'
+        Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($MainExeName)) -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        try {
+            Copy-Item -LiteralPath $backupPath -Destination $mainPath -Force -ErrorAction Stop
+        } catch {
+            Say ('[swap] FAIL rollback_copy_failed ' + $_.Exception.GetType().Name)
+            Say '[swap] RESULT FAIL manual_restore_required'
+            exit 3
+        }
+        $restoredSha2 = Get-Sha $mainPath
+        if ($restoredSha2 -ne $oldSha) {
+            Say ('[swap] FAIL rollback_sha_mismatch want=' + $oldSha + ' got=' + $restoredSha2)
+            Say '[swap] RESULT FAIL manual_restore_required'
+            exit 3
+        }
+        Say ('[swap] rolled_back sha256=' + $restoredSha2)
+        exit 4
+    }
+    Say '[swap] verify_install_ok'
+}
 Say '[swap] RESULT PASS'
 exit 0
