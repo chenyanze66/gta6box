@@ -7,6 +7,7 @@ param(
     [switch]$AllowMissingKey,
     [switch]$SelfTest,
     [switch]$AllowMock,
+    [switch]$ForceReview,
     [ValidateSet('full','product')][string]$Scope = 'full',
     [ValidateSet('strict','severity','block-p1')][string]$Policy = 'strict'
 )
@@ -51,6 +52,7 @@ if ($Scope -eq 'product') { $pathSpec = @('--', 'src', 'server', 'site', 'docs')
 $diff = git diff ($Base + '...' + $Head) @pathSpec 2>&1 | Out-String
 $stat = git diff --stat ($Base + '...' + $Head) @pathSpec 2>&1 | Out-String
 $headSha = (git rev-parse --short $Head).Trim()
+$headFull = (git rev-parse $Head).Trim()
 Pop-Location
 
 if ($Scope -eq 'product') { $user += '评审范围：仅产品代码（src/server/site/docs）；tools/ci 等基建不在本次范围。' }
@@ -115,31 +117,56 @@ $body = @{
 } | ConvertTo-Json -Depth 6 -Compress
 
 Write-Host ('[review] 提交评审：' + $model + ' / ' + $files + ' 文件 / +' + $added + ' -' + $removed)
-try {
-    $wr = Invoke-WebRequest -Method Post -Uri ($baseUrl.TrimEnd('/') + '/chat/completions') `
-        -Headers @{ Authorization = ('Bearer ' + $key) } -ContentType 'application/json; charset=utf-8' `
-        -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600 -UseBasicParsing
-    # PowerShell 5.1 默认按 Latin-1 解 JSON，这里强制用 UTF-8，避免中文乱码
-    $isLocal = $baseUrl -match '://(127\.0\.0\.1|localhost)(:\d+)?'
-    $flagged = [bool]$wr.Headers['X-Mock-Server']
-    if (($isLocal -or $flagged) -and -not $AllowMock) {
-        Write-Host '[review] 目标是本地地址或响应标记为假评审服务，生产路径拒绝使用（自测请加 -AllowMock）'
+# 同一提交已有带 SHA 标记的报告时复用：不重复消耗 token，也不让重跑评审换掉已签字的报告
+$reuseReport = ''
+if (-not $ForceReview) {
+    $reuseDir = Join-Path $Repo 'reports\ai-review'
+    if ($headFull -and (Test-Path $reuseDir)) {
+        $hits = @(Get-ChildItem $reuseDir -File -Filter ('*-' + $headSha + '.md') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+        foreach ($h in $hits) {
+            $probe = ''
+            try { $probe = [IO.File]::ReadAllText($h.FullName, [Text.Encoding]::UTF8) } catch { }
+            if ($probe -match ('gta6-sha:\s*' + [regex]::Escape($headFull))) { $reuseReport = $h.FullName; break }
+        }
+    }
+}
+if ($reuseReport) {
+    Write-Host ('[review] 同一提交已有报告，复用：' + (Split-Path $reuseReport -Leaf))
+    $text = [IO.File]::ReadAllText($reuseReport, [Text.Encoding]::UTF8)
+} else {
+    try {
+        $wr = Invoke-WebRequest -Method Post -Uri ($baseUrl.TrimEnd('/') + '/chat/completions') `
+            -Headers @{ Authorization = ('Bearer ' + $key) } -ContentType 'application/json; charset=utf-8' `
+            -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600 -UseBasicParsing
+        $isLocal = $baseUrl -match '://(127\.0\.0\.1|localhost)(:\d+)?'
+        $flagged = [bool]$wr.Headers['X-Mock-Server']
+        if (($isLocal -or $flagged) -and -not $AllowMock) {
+            Write-Host '[review] 目标是本地地址或响应标记为假评审服务，生产路径拒绝使用（自测请加 -AllowMock）'
+            exit 4
+        }
+        $rawBytes = $wr.RawContentStream.ToArray()
+        $rawText = [Text.Encoding]::UTF8.GetString($rawBytes)
+        $resp = $rawText | ConvertFrom-Json
+    } catch {
+        Write-Host ('[review] API 调用失败：' + $_.Exception.Message)
         exit 4
     }
-    $rawBytes = $wr.RawContentStream.ToArray()
-    $rawText = [Text.Encoding]::UTF8.GetString($rawBytes)
-    $resp = $rawText | ConvertFrom-Json
-} catch {
-    Write-Host ('[review] API 调用失败：' + $_.Exception.Message)
-    exit 4
+    $text = $resp.choices[0].message.content
 }
 
-$text = $resp.choices[0].message.content
+
 $reportDir = Join-Path $Repo 'reports\ai-review'
 New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
-$reportPath = Join-Path $reportDir ((Get-Date).ToString('yyyyMMdd-HHmmss') + '-' + $headSha + '.md')
-[IO.File]::WriteAllText($reportPath, $text, [Text.Encoding]::UTF8)
-Write-Host ('[review] 报告：' + $reportPath)
+if ($reuseReport) {
+    $reportPath = $reuseReport
+    Write-Host ('[review] 复用报告：' + (Split-Path $reportPath -Leaf))
+} else {
+    $reportPath = Join-Path $reportDir ((Get-Date).ToString('yyyyMMdd-HHmmss') + '-' + $headSha + '.md')
+    if ($headFull) { $text = $text + [char]10 + '<!-- gta6-sha:' + $headFull + ' -->' + [char]10 }
+    [IO.File]::WriteAllText($reportPath, $text, [Text.Encoding]::UTF8)
+    Write-Host ('[review] 报告：' + $reportPath)
+}
+
 
 $usage = $resp.usage
 if ($usage) { Write-Host ('[review] token：入 ' + $usage.prompt_tokens + ' / 出 ' + $usage.completion_tokens) }

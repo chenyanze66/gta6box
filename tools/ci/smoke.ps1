@@ -6,7 +6,7 @@ $tmp = Join-Path $env:TEMP ('gta6-smoke-' + [guid]::NewGuid().ToString('N').Subs
 New-Item -ItemType Directory -Force -Path (Join-Path $tmp 'data') | Out-Null
 
 Write-Host '[smoke] 客户端 CLI 能否启动'
-$exe = Join-Path $Repo 'src\GTA6Box.Client\bin\Release\net8.0\gta6box-client.exe'
+$exe = Join-Path $Repo 'src\GTA6Box.Client\bin\Release\net8.0-windows\gta6box-client.exe'
 if (-not (Test-Path $exe)) {
   & dotnet build (Join-Path $Repo 'src\GTA6Box.Client\GTA6Box.Client.csproj') -c Release --nologo -v q | Out-Null
 }
