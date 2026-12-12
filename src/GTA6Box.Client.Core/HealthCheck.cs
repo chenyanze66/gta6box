@@ -142,7 +142,8 @@ public static class HealthCheck
     {
         try
         {
-            foreach (var d in new[] { dir, Path.Combine(dir, "bin"), Path.Combine(dir, "mods"), Path.Combine(dir, "streamline") })
+            foreach (var d in new[] { dir, Path.Combine(dir, "bin"), Path.Combine(dir, "bin", "D3D12"),
+                                       Path.Combine(dir, "mods"), Path.Combine(dir, "streamline") })
                 if (File.Exists(Path.Combine(d, fileName))) return true;
         }
         catch { }
