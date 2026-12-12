@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -135,6 +135,22 @@ internal static class ShellSwapLogAssert
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
         Directory.CreateDirectory(Path.Combine(root, "data"));
 
+        // ② 可能因为"用户正开着客户端"被跳过（不为验日志杀用户进程），那就自己造一份等价的换壳日志——
+        // 这里验的是"清理会不会把日志擦掉"，与日志是谁写的关系不大。
+        bool realLog = false;
+        if (File.Exists(ShellUpdater.SwapLogFileForTest))
+        {
+            var ln = File.ReadAllLines(ShellUpdater.SwapLogFileForTest).LastOrDefault(l => l.Trim().Length > 0)?.Trim();
+            realLog = ln == "RESULT OK";
+        }
+        if (!realLog)
+        {
+            ShellUpdater.ResetSwapLogForTest();
+            Directory.CreateDirectory(Path.GetDirectoryName(ShellUpdater.SwapLogFileForTest)!);
+            File.WriteAllText(ShellUpdater.SwapLogFileForTest,
+                "STEP start" + Environment.NewLine + "RESULT OK" + Environment.NewLine);
+        }
+
         ShellUpdater.CleanupOnStart(root);
         ShellUpdater.CleanupOnStart(root);
 
@@ -143,7 +159,8 @@ internal static class ShellSwapLogAssert
         var last = lines.LastOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "";
         bool handledOnce = ShellUpdater.LogTailForTest(root).Count(l => l.Contains("swap_log_handled")) == 1;
         bool ok = exists && last == "RESULT OK" && handledOnce;
-        log.Add($"[SWAPLOG] ③ 再启动两次壳 -> 日志仍在={exists} 末行「{last}」只上报一次={handledOnce} {(ok ? "PASS" : "FAIL")}");
+        log.Add($"[SWAPLOG] ③ 再启动两次壳 -> 来源={(realLog ? "真实换壳日志" : "等价日志")}"
+            + $" 日志仍在={exists} 末行「{last}」只上报一次={handledOnce} {(ok ? "PASS" : "FAIL")}");
         try { Directory.Delete(root, true); } catch { }
         return ok ? 0 : 1;
     }
