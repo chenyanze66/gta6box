@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Json;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GTA6Box.Core;
@@ -86,6 +86,67 @@ public sealed class ApiClient : IDisposable
     }
 
     public sealed record CompatResult(string Gpu, int Attempts, int Crashes, double FailRate, bool Suspect);
+
+    /// <summary>授权状态（`GET /api/entitlement`）：active / disabled / none，附掩码码表。</summary>
+    public sealed record EntitlementResult(string State, string Detail, IReadOnlyList<string> Codes);
+
+    /// <summary>换绑结论（`POST /api/rebind`）：rebound / same 成功，invalid / disabled / bound / no_device 失败。</summary>
+    public sealed record RebindResult(bool Ok, string State, string Detail, string Code);
+
+    /// <summary>试码结论（`POST /api/check-code`）：unused / same / bound / disabled / invalid，**不占码**。</summary>
+    public sealed record CodeProbeResult(string State, string Detail);
+
+    /// <summary>先试码：能不能在本机用、会不会白占名额。不建站、不绑码。</summary>
+    public async Task<CodeProbeResult> CheckCodeAsync(string code, string fingerprint, CancellationToken ct = default)
+    {
+        var body = new { code, fingerprint };
+        using var resp = await _http.PostAsJsonAsync(_base + "/api/check-code", body, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode) throw new ActivationException("连不上服务器，稍后再试");
+        using var doc = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        var root = doc.RootElement;
+        var state = root.TryGetProperty("state", out var s) ? s.GetString() ?? "invalid" : "invalid";
+        var detail = root.TryGetProperty("detail", out var d) ? d.GetString() ?? "" : "";
+        return new CodeProbeResult(state, detail);
+    }
+
+    /// <summary>
+    /// 查本机授权状态。客户端不保存激活码，所以"是否被停用"只能问这一句；
+    /// 网络失败抛异常，由调用方按最近已知状态处理。
+    /// </summary>
+    public async Task<EntitlementResult> EntitlementAsync(string deviceId, string token, CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync(
+            _base + "/api/entitlement?device_id=" + Uri.EscapeDataString(deviceId)
+                  + "&token=" + Uri.EscapeDataString(token), ct).ConfigureAwait(false);
+        // 服务端还没上这个接口时是 404：这不是"网络异常"，调用方要按"本地已绑定即可用"处理，
+        // 否则所有老服务端上的机器都会卡在"未知授权"里开不了游戏。
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+            throw new NotSupportedException("服务端未提供授权查询");
+        if (!resp.IsSuccessStatusCode) throw new ActivationException("查不到授权状态");
+        using var doc = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        var root = doc.RootElement;
+        var state = root.TryGetProperty("state", out var s) ? s.GetString() ?? "none" : "none";
+        var detail = root.TryGetProperty("detail", out var d) ? d.GetString() ?? "" : "";
+        var codes = new List<string>();
+        if (root.TryGetProperty("codes", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
+            foreach (var item in arr.EnumerateArray())
+                if (item.GetString() is { Length: > 0 } c) codes.Add(c);
+        return new EntitlementResult(state, detail, codes);
+    }
+
+    /// <summary>把本机绑定换到一个新码（旧码保持停用、不解绑）。</summary>
+    public async Task<RebindResult> RebindAsync(string deviceId, string token, string code, CancellationToken ct = default)
+    {
+        var body = new { device_id = deviceId, token, code };
+        using var resp = await _http.PostAsJsonAsync(_base + "/api/rebind", body, ct).ConfigureAwait(false);
+        using var doc = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        var root = doc.RootElement;
+        var ok = root.TryGetProperty("ok", out var o) && o.ValueKind == System.Text.Json.JsonValueKind.True;
+        var state = root.TryGetProperty("state", out var s) ? s.GetString() ?? "" : "";
+        var detail = root.TryGetProperty("detail", out var d) ? d.GetString() ?? "" : "";
+        var used = root.TryGetProperty("code", out var c) ? c.GetString() ?? code : code;
+        return new RebindResult(ok, state, detail, used);
+    }
 
     /// <summary>查询这个显卡型号的历史成功率；查不到就是 unknown（放行）。</summary>
     public async Task<CompatResult?> CompatVerdictAsync(string gpu, CancellationToken ct = default)
