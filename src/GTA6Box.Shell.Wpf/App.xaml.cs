@@ -71,6 +71,8 @@ public partial class App : Application
     private string? _printRootPath;
     /// <summary>`--exit-after-ms`：端到端验"用户正常退出 → 换壳"用，走 ExitApp() 本体。</summary>
     private int _exitAfterMs;
+    /// <summary>门禁态标记（OnExit 里要知道该不该跳过联网的心跳上报）。</summary>
+    private bool _gateMode;
     /// <summary>上次壳替换失败原因（启动期读出，用于界面一行提示 + 上报）。</summary>
     private static string? _shellSwapIssue;   // --tray：开机自启时只进托盘，不弹窗
 
@@ -315,6 +317,14 @@ public partial class App : Application
         }
 
         _window.Show();
+
+        // 心跳（P0）：旧壳有、新壳一直没有 → 升级用户从后台消失。这里只做"启动即报"，
+        // 60 秒定时与退出上报都在 ShellHeartbeat 里；门禁/自测/截图一律不联网。
+        _gateMode = gateMode;
+        if (!gateMode && _selftestPath is null && _shotPath is null)
+        {
+            try { Pages.ShellHeartbeat.Start(_root); } catch { }
+        }
 
         if (_selftestPath is not null) { RunSelfTest(_selftestPath); return; }
         // --tray（开机自启）：只进托盘，不弹窗打扰；用户点托盘图标再打开
@@ -811,6 +821,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        // 退出上报 running=false（旧壳同口径）：先报再拆托盘，发不出去也不拦退出
+        if (!_gateMode) { try { Pages.ShellHeartbeat.StopAndReportExit(); } catch { } }
         _tray?.Dispose();
         // 只有真正持有互斥的进程才能 Release，否则抛 ApplicationException
         if (_ownsMutex)
