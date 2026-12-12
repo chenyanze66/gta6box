@@ -26,4 +26,9 @@
     <EmbeddedResource Include="Assets\panel-bg.jpg" LogicalName="GTA6Box.Panel.bg.jpg" />
     <EmbeddedResource Include="Assets\app.ico" LogicalName="GTA6Box.App.ico" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- 品牌图标：粉→青渐变方块，窗口与任务栏共用 -->
+    <!-- 视觉资源归 ui设计师 统一管：原来那个 ico 是解不出图形的坏文件，已删除；
+         Assets\app.ico（真头像，9 个尺寸 16→256）继续内嵌，资源名 GTA6Box.App.ico（ShellForm 按此名读） -->
+  </ItemGroup>
 </Project>

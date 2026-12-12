@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
 
@@ -46,6 +46,27 @@ public static class Shell
     }
 
     /// <summary>一次静默同步：游戏在跑就只记录不动文件。</summary>
+    /// <summary>更新入口单飞锁：按钮与定时器都走这里，拿不到就直接返回上一次记录，不排队不叠加。</summary>
+    private static readonly System.Threading.SemaphoreSlim UpdateGate = new(1, 1);
+
+    /// <summary>「立即更新」与托盘 tick 共用的唯一入口；区别只有 force 与界面反馈。</summary>
+    public static async Task<RunRecord> RunUpdateNow(string root, string? server, Action<string>? log, System.Threading.CancellationToken ct = default)
+    {
+        if (!await UpdateGate.WaitAsync(0, ct).ConfigureAwait(false))
+        {
+            log?.Invoke("已有更新在进行，这次跳过");
+            return new RunRecord(DateTimeOffset.Now.ToString("O"), "busy", null, null, null, 0, 0);
+        }
+        try
+        {
+            return await TickAsync(root, server, log).ConfigureAwait(false);
+        }
+        finally
+        {
+            UpdateGate.Release();
+        }
+    }
+
     public static async Task<RunRecord> TickAsync(string root, string? server, Action<string>? log = null)
     {
         try
