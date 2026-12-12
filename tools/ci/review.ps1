@@ -8,6 +8,8 @@ param(
     [switch]$SelfTest,
     [switch]$AllowMock,
     [switch]$ForceReview,
+    [string[]]$Paths = @(),
+    [string]$BatchTag = '',
     [ValidateSet('full','product')][string]$Scope = 'full',
     [ValidateSet('strict','severity','block-p1')][string]$Policy = 'strict'
 )
@@ -49,6 +51,7 @@ $model = if ($env:DEEPSEEK_MODEL) { $env:DEEPSEEK_MODEL } else { 'deepseek-chat'
 Push-Location $Repo
 $pathSpec = @()
 if ($Scope -eq 'product') { $pathSpec = @('--', 'src', 'server', 'site', 'docs') }
+if ($Paths.Count -gt 0) { $pathSpec = @('--') + $Paths }
 $diff = git diff ($Base + '...' + $Head) @pathSpec 2>&1 | Out-String
 $stat = git diff --stat ($Base + '...' + $Head) @pathSpec 2>&1 | Out-String
 $headSha = (git rev-parse --short $Head).Trim()
@@ -156,12 +159,13 @@ if ($reuseReport) {
 
 
 $reportDir = Join-Path $Repo 'reports\ai-review'
+if ($BatchTag) { $reportDir = Join-Path $reportDir 'batches' }
 New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
 if ($reuseReport) {
     $reportPath = $reuseReport
     Write-Host ('[review] 复用报告：' + (Split-Path $reportPath -Leaf))
 } else {
-    $reportPath = Join-Path $reportDir ((Get-Date).ToString('yyyyMMdd-HHmmss') + '-' + $headSha + '.md')
+    $reportPath = Join-Path $reportDir ((Get-Date).ToString('yyyyMMdd-HHmmss') + '-' + $headSha + $BatchTag + '.md')
     if ($headFull) { $text = $text + [char]10 + '<!-- gta6-sha:' + $headFull + ' -->' + [char]10 }
     [IO.File]::WriteAllText($reportPath, $text, [Text.Encoding]::UTF8)
     Write-Host ('[review] 报告：' + $reportPath)
