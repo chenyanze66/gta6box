@@ -1,4 +1,4 @@
-﻿using GTA6Box.Client.Core;
+using GTA6Box.Client.Core;
 using GTA6Box.Core;
 
 namespace GTA6Box.Client.App;
@@ -214,6 +214,25 @@ public sealed class MainForm : GlassForm
         AddRow(grid, 3, "客户端", _clientVer);
         detailsPanel.Controls.Add(grid);
         _detailsPanel = detailsPanel;
+
+        // 「更换激活码」：D-01——S2 被停用的用户必须能自救，而旧壳只在未注册时弹激活窗。
+        // 走方案②：不做 S2 判断，**已注册就常显**（不依赖服务端字段、改动最小）。
+        // 未注册时不出现这个入口，避免和原激活流程两个入口打架。
+        var changeCode = new Button
+        {
+            Text = "更换激活码",
+            Location = new Point(72, 60),
+            Size = new Size(110, 26),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.Transparent,
+            ForeColor = Theme.Muted,
+            Font = new Font(Theme.UiFont.FontFamily, 9f),
+            Visible = SafeRegistered(),
+        };
+        changeCode.FlatAppearance.BorderSize = 0;
+        changeCode.Click += OnChangeCode;
+        _btnChangeCode = changeCode;
+        detailsPanel.Controls.Add(changeCode);
 
         // 7. 日志展开区（默认收起）
         var logCard = new GlassCard
@@ -466,8 +485,43 @@ public sealed class MainForm : GlassForm
         if (_btnCancelExtract is not null) _btnCancelExtract.Visible = extracting;
         if (_btnExtract is not null) _btnExtract.Visible = !extracting && _btnExtract.Visible;
     }
-    public void SetTransientStatus(string? text)
+    private Button? _btnChangeCode;
+
+    /// <summary>本机是否已注册（读 device.json）。换码入口只在已注册时出现。</summary>
+    private bool SafeRegistered()
     {
+        try
+        {
+            var paths = new AppPaths(_root);
+            return DeviceIdentity.Load(Path.Combine(paths.DataDir, "device.json")).Registered;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// D-01：更换激活码。复用已有的激活窗（换码模式，走 /api/rebind），不新建窗口、不新起接口。
+    /// 换完不重启即恢复：我的页设备行 + 这条入口自身 + 底轨三处一起刷新；
+    /// 旧码在服务端已停用、绑定清空，这里不做任何"复活"动作。
+    /// </summary>
+    private void OnChangeCode(object? sender, EventArgs e)
+    {
+        var paths = new AppPaths(_root);
+        var id = DeviceIdentity.Load(Path.Combine(paths.DataDir, "device.json"));
+        if (!id.Registered) return;   // 未注册走原激活流程，这里不掺和
+
+        using var dlg = new ActivationForm(_root, id, null, rebind: true);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        var again = DeviceIdentity.Load(Path.Combine(paths.DataDir, "device.json"));
+        _device.Text = again.Registered
+            ? again.DeviceId + "  " + again.Fingerprint[..Math.Min(8, again.Fingerprint.Length)]
+            : "(未注册)";
+        if (_btnChangeCode is not null)
+            _btnChangeCode.Text = string.IsNullOrEmpty(dlg.MaskedCode) ? "已更换激活码" : "已更换 · " + dlg.MaskedCode;
+        SetTransientStatus("激活码已更换 · 已恢复可用");
+    }
+
+    public void SetTransientStatus(string? text)    {
         if (_stateLine is null || _stateVer is null) return;
         if (text is null) { RefreshStatus(Shell.ReadLast(_root)); return; }
         _stateLine.Text = text;
