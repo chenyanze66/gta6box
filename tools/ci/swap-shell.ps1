@@ -11,6 +11,7 @@ param(
     [int]$KeepBackups = 2,
     [int]$BackupMaxAgeDays = 7,
     [switch]$NoRollback,
+    [switch]$KeepRunning,
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -79,15 +80,21 @@ Say ('[swap] backup_from=' + $mainPath + ' bytes=' + $old.Length + ' sha256=' + 
 Say ('[swap] backup_to=' + $backupPath)
 if (-not $DryRun) { Copy-Item -LiteralPath $mainPath -Destination $backupPath -Force }
 
-# 4) atomic-ish replace: copy next to target, then Move
+# 4) atomic-ish replace: copy next to target, then Move. Any failure here must roll back,
+#    otherwise the install root is left with the old exe plus a stray .new file.
 $tempNew = $mainPath + '.new'
 Say '[swap] copy_stage'
 if (-not $DryRun) {
-    Copy-Item -LiteralPath $SourceExe -Destination $tempNew -Force
-    Move-Item -LiteralPath $tempNew -Destination $mainPath -Force
-}
-$newSha = ''
-if (-not $DryRun) {
+    try {
+        Copy-Item -LiteralPath $SourceExe -Destination $tempNew -Force
+        Move-Item -LiteralPath $tempNew -Destination $mainPath -Force
+    } catch {
+        Say ('[swap] FAIL replace_failed ' + $_.Exception.GetType().Name)
+        if (Test-Path $tempNew) { Remove-Item -LiteralPath $tempNew -Force -ErrorAction SilentlyContinue; Say '[swap] cleaned temp_new' }
+        Copy-Item -LiteralPath $backupPath -Destination $mainPath -Force -ErrorAction SilentlyContinue
+        Say ('[swap] rolled_back sha256=' + (Get-Sha $mainPath))
+        exit 2
+    }
     $newSha = Get-Sha $mainPath
     Say ('[swap] installed_bytes=' + (Get-Item $mainPath).Length + ' sha256=' + $newSha)
     if ($newSha -ne $srcSha) {
@@ -111,6 +118,10 @@ function Test-Startup([string]$exe) {
     }
     $alive = -not $p.HasExited
     Say ('[swap] startup_alive=' + $alive + ' pid=' + $p.Id)
+    if ($alive -and -not $KeepRunning) {
+        # 自动化换壳不该留孤儿进程：验证通过后关掉，用户自己从桌面启动
+        try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Say ('[swap] verified_proc_closed pid=' + $p.Id) } catch { }
+    }
     return $alive
 }
 
