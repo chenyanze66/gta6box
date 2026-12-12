@@ -114,8 +114,9 @@ function Test-ReportForSha([string]$path, [string]$sha) {
     # 没有 SHA 标记的旧报告一律不认：宁可用 -ForceReview 重跑，也不把签字绑到错的报告上
     if (-not $mark) { return $false }
     $target = $sha.Trim().ToLower()
-    if ($mark.Length -lt 7) { return $false }
-    return $target.StartsWith($mark)
+    if ($target.Length -lt 7 -or $mark.Length -lt 7) { return $false }
+    # 统一截 7 位比较：签发可能传短 SHA，报告里是完整 SHA
+    return ($target.Substring(0, 7) -eq $mark.Substring(0, 7))
 }
 
 function Resolve-SignTarget([string[]]$candidates, [string]$reportDir) {
