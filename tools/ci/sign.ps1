@@ -257,6 +257,14 @@ $report = Find-Report $reportDir $Sha
 if ($report -and -not (Test-ReportForSha $report $Sha)) { $report = '' }
 $stats = @{ P1 = 0; P2 = 0; Ok = $false; Empty = $true }
 if ($report) { $stats = Get-ReportStats ([IO.File]::ReadAllText($report, [Text.Encoding]::UTF8)) }
+# 签发路径同样要认分批复检：单提交 diff 超 200k 截断时，报告只存在于 batches/
+$batchSign = @{ Count = 0; P1 = 0; P2 = 0; Ok = $false }
+if (-not $report) {
+    $batchSign = Get-BatchStats $reportDir $Sha
+    if ($batchSign.Count -gt 0 -and $batchSign.Ok) {
+        $stats = @{ P1 = $batchSign.P1; P2 = $batchSign.P2; Ok = $true; Empty = $false }
+    }
+}
 
 $p2Accepted = 0
 if ($Verdict -eq '+2') {
