@@ -106,9 +106,10 @@ function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [sw
             }
             $bytes = [IO.File]::ReadAllBytes($full)
             $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-            $hasCjk = ($text -match '[\u4e00-\u9fff]')
-            if ($hasCjk -and -not $hasBom) {
-                [void]$warn.Add('含中文但无 UTF-8 BOM（PS 5.1 按 GBK 读可能解析崩）：' + $f)
+            # .ps1 一律要 UTF-8 BOM：PS 5.1 遇无 BOM 的中文脚本按 GBK 解码，直接语法崩。
+            # 这坑踩过两次（play.ps1、smoke-shell-launch.ps1），改成机器拦，不靠记性。
+            if (-not $hasBom) {
+                [void]$block.Add('脚本缺 UTF-8 BOM（PS 5.1 会按 GBK 读成语法错）：' + $f + ' → 参考 tools\ci\check-bom.ps1 修复')
             }
         }
 
