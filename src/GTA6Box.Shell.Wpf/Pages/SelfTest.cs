@@ -1244,6 +1244,36 @@ public static class SelfTest
         log.Add($"[PARAM] display_mode 写入 settings.ini 并回读一致 -> 写入 {w3.Count} 项 未生效 {bad3.Count} 项 {(okMode ? "PASS" : "FAIL")}");
         if (!okMode) fails++;
 
+        // [CACHE] 启动时要确保 DirectStorage 缓存上限存在（引擎默认 256GB 会吃光用户磁盘）。
+        // 两条：原本没有 → 写默认 20；原本已有用户值 → 不覆盖且不丢别的键。
+        var capTmp = Path.Combine(Path.GetTempPath(), "gta6box-selftest-cap-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(capTmp, "data"));
+
+            var r1 = CacheCap.Ensure(capTmp);
+            var after1 = CacheCap.ReadRaw(capTmp);
+            bool ok1 = r1.Ok && r1.Source == "default" && after1 == CacheCap.DefaultGb;
+            log.Add($"[CACHE] 启动时确保 dstorage 上限存在 -> 原本不存在 写入「{after1 ?? "（空）"}」 source={r1.Source} {(ok1 ? "PASS" : "FAIL")}");
+            if (!ok1) fails++;
+
+            // 用户已设 10：必须保持 10，且同文件里别的键不许被抹
+            File.WriteAllText(CacheCap.PathOf(capTmp),
+                "{\"env_LARP_DSTORAGE_CACHE_GB\":\"10\",\"budget\":\"3200\"}");
+            var r2 = CacheCap.Ensure(capTmp);
+            var after2 = CacheCap.ReadRaw(capTmp);
+            bool keptBudget = CacheCap.KeysOf(capTmp).Contains("budget");
+            bool ok2 = r2.Ok && r2.Source == "existing" && after2 == "10" && keptBudget;
+            log.Add($"[CACHE] 用户已设上限不被覆盖 -> 保持「{after2 ?? "（空）"}」 source={r2.Source} budget仍在={keptBudget} {(ok2 ? "PASS" : "FAIL")}");
+            if (!ok2) fails++;
+        }
+        catch (Exception ex)
+        {
+            fails++;
+            log.Add("[CACHE] EXCEPTION " + ex.GetType().Name + " " + ex.Message);
+        }
+        finally { try { Directory.Delete(capTmp, true); } catch { } }
+
         SelectAndSettle(win, PageFactory.Performance);
 
         // 帧率上限整行下线（老板：直接不上线、也不给调）：表里不许再有这一行、胶囊、徽标

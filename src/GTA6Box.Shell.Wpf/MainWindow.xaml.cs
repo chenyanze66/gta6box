@@ -153,6 +153,9 @@ public partial class MainWindow : Window
         try
         {
             Pages.OverrideCleanup.Run(_root);   // 清理自带 logs\overrides-cleanup.log
+            // 确保 DirectStorage 资产缓存的上限存在（引擎默认 256GB，会把用户磁盘吃光）。
+            // 已有值一律不覆盖；只写一条 env_ 键，不碰任何缓存文件。
+            Pages.CacheCap.Ensure(_root);        // 自带 logs\cache-cap.log（ASCII）
         }
         catch { }
 
