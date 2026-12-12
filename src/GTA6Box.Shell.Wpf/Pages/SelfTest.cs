@@ -1274,6 +1274,87 @@ public static class SelfTest
         }
         finally { try { Directory.Delete(capTmp, true); } catch { } }
 
+        // [CACHE] 检测不阻塞：MeasureAsync 必须立刻返回，测量在后台上跑
+        {
+            bool nonBlocking;
+            try
+            {
+                using var cts = new System.Threading.CancellationTokenSource();
+                var swCap = System.Diagnostics.Stopwatch.StartNew();
+                var mt = CacheReport.MeasureAsync(root, cts.Token);
+                swCap.Stop();
+                nonBlocking = swCap.ElapsedMilliseconds < 200 && !mt.IsCompleted;
+                cts.Cancel();   // 不等它跑完：真实缓存 39.9 万文件，门禁不该陪着数
+            }
+            catch { nonBlocking = false; }
+            log.Add($"[CACHE] 检测不阻塞 -> MeasureAsync 立即返回且未同步完成={nonBlocking} {(nonBlocking ? "PASS" : "FAIL")}");
+            if (!nonBlocking) fails++;
+        }
+
+        // [CACHE] 清理需确认 / 游戏运行时不可清理 / 清理后回收>0 且有日志
+        var ccTmp = Path.Combine(Path.GetTempPath(), "gta6box-selftest-clean-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var img = Path.Combine(ccTmp, "cache", "larp", "images");
+            Directory.CreateDirectory(img);
+            for (int i = 0; i < 6; i++)
+            {
+                var f = Path.Combine(img, $"larp-image-{i:0000}.dll");
+                File.WriteAllBytes(f, new byte[1024 * (i + 1)]);
+                File.SetLastWriteTime(f, DateTime.Now.AddMinutes(-i));
+            }
+            // 三个版本目录：current=A、prev=B、C 为旧版
+            foreach (var v in new[] { "A", "B", "C" })
+            {
+                var d = Path.Combine(ccTmp, "versions", v);
+                Directory.CreateDirectory(d);
+                File.WriteAllBytes(Path.Combine(d, "x.bin"), new byte[4096]);
+            }
+            File.WriteAllText(Path.Combine(ccTmp, "current.txt"), "A");
+            File.WriteAllText(Path.Combine(ccTmp, "prev.txt"), "B");
+
+            int filesBefore = Directory.GetFiles(img).Length;
+            var r0 = CacheCleanup.Run(ccTmp, confirmed: false);
+            bool untouched = !r0.Ran && Directory.GetFiles(img).Length == filesBefore
+                             && Directory.Exists(Path.Combine(ccTmp, "versions", "C"));
+            log.Add($"[CACHE] 清理需确认 -> 未确认时不执行、文件数不变={untouched} {(untouched ? "PASS" : "FAIL")}");
+            if (!untouched) fails++;
+
+            var r1 = CacheCleanup.Run(ccTmp, confirmed: true);
+            bool cleaned = r1.Ran && r1.Freed > 0
+                           && Directory.GetFiles(img).Length == CacheCleanup.KeepImages
+                           && !Directory.Exists(Path.Combine(ccTmp, "versions", "C"))
+                           && Directory.Exists(Path.Combine(ccTmp, "versions", "A"))
+                           && Directory.Exists(Path.Combine(ccTmp, "versions", "B"));
+            bool logOk = false;
+            try
+            {
+                var lp = Path.Combine(ccTmp, "logs", "cache-clean.log");
+                logOk = File.Exists(lp) && File.ReadAllText(lp).Contains("cache_clean=");
+            }
+            catch { }
+            log.Add($"[CACHE] 清理后回收字节数>0 且日志有据 -> freed={r1.Freed}B 余 {Directory.GetFiles(img).Length} 个镜像 日志={logOk} {(cleaned && logOk ? "PASS" : "FAIL")}");
+            if (!cleaned || !logOk) fails++;
+
+            // 游戏运行时：注入 running 后必须拒绝执行
+            var oldFlag = Environment.GetEnvironmentVariable("GTA6BOX_FAKE_GAME_RUNNING");
+            Environment.SetEnvironmentVariable("GTA6BOX_FAKE_GAME_RUNNING", "1");
+            try
+            {
+                var r2 = CacheCleanup.Run(ccTmp, confirmed: true);
+                bool refused = !r2.Ran && r2.Refused == "游戏运行中" && CacheReport.IsGameRunning();
+                log.Add($"[CACHE] 游戏运行时不可清理 -> 拒绝执行={refused} 原因={r2.Refused ?? "（无）"} {(refused ? "PASS" : "FAIL")}");
+                if (!refused) fails++;
+            }
+            finally { Environment.SetEnvironmentVariable("GTA6BOX_FAKE_GAME_RUNNING", oldFlag); }
+        }
+        catch (Exception ex)
+        {
+            fails++;
+            log.Add("[CACHE] CLEAN EXCEPTION " + ex.GetType().Name + " " + ex.Message);
+        }
+        finally { try { Directory.Delete(ccTmp, true); } catch { } }
+
         SelectAndSettle(win, PageFactory.Performance);
 
         // 帧率上限整行下线（老板：直接不上线、也不给调）：表里不许再有这一行、胶囊、徽标
