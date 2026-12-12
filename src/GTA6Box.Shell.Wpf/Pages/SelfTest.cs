@@ -182,6 +182,8 @@ public static class SelfTest
         catch (Exception ex) { fails++; log.Add("[ROLLOUT] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += ShellSwapLogAssert.Run(log); }
         catch (Exception ex) { fails++; log.Add("[SWAPLOG] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += ShellHeartbeatAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[NET] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += CrashGuardAssert.Run(log); }
         catch (Exception ex) { fails++; log.Add("[UI] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += ManifestWritableAssert.Run(log); }
