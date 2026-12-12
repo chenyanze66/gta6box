@@ -1,5 +1,10 @@
 ﻿# Swap the shell binary in place (same-name replacement), with backup, startup verification and rollback.
 # This is the exact path every machine walks when the shell is rolled out, so it must not be hand-typed.
+# WARNING: the startup check starts the shell binary, and that window can take the foreground.
+# It has already interrupted the user once while they were gaming. Before running on a user
+# machine: check Get-Process for GTA6Box / gta6box-shell* and for the game, and only run when
+# nobody is actively using the machine. A "no foreground" launch was considered and rejected:
+# the check must observe a real window, so hiding it would invalidate the result.
 # Log is ASCII only (Notepad on this box reads files as GBK and shows garbage otherwise).
 param(
     [string]$SourceExe = '',
