@@ -150,8 +150,23 @@ if ($Push) {
     }
 }
 
+# 合并前工作区必须干净：脏工作区会让 checkout 失败，而旧版本没检查返回码，会假报「已合并」
+$dirtyNow = @(git status --porcelain)
+if ($dirtyNow.Count -gt 0) {
+    Write-Host ('[gate] 工作区有未提交改动，拒绝合并（先提交或清理）：' + ($dirtyNow -join '; '))
+    Pop-Location
+    exit 6
+}
 git checkout $To
+if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 切到目标分支失败，未合并'; Pop-Location; exit 6 }
 git merge --no-ff $From -m ('merge: ' + $From + ' → ' + $To + '（流水线+AI复检通过 ' + (Get-Date -Format 'yyyy-MM-dd HH:mm') + '）')
+if ($LASTEXITCODE -ne 0) {
+    Write-Host '[gate] 合并失败（冲突或脏工作区），已回退到源分支，未推送'
+    git merge --abort 2>$null | Out-Null
+    git checkout $From 2>$null | Out-Null
+    Pop-Location
+    exit 6
+}
 if ($Push) { Invoke-GatePush @($To) }
 Pop-Location
 Write-Host ('[gate] 已合并 ' + $From + ' → ' + $To)
