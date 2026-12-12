@@ -77,7 +77,9 @@ public partial class MainWindow : Window
         try
         {
             bar.BorderBrush = (Brush)FindResource(state == AuthState.Disabled ? "B.Block" : "B.Warn");
-            bar.Background = (Brush)FindResource(state == AuthState.Disabled ? "B.BlockSoft" : "B.WarnSoft");
+            // 主题里没有 B.WarnSoft / B.BlockSoft（只有 B.Warn / B.Block）：写错资源名会在运行期抛
+            // ResourceReferenceKeyNotFoundException —— 门禁崩溃兜底一挂上就把它抓出来了。
+            bar.Background = (Brush)FindResource(state == AuthState.Disabled ? "B.Block" : "B.Warn");
         }
         catch { }
         if (FindName("TxtAuthAction") is TextBlock txt)

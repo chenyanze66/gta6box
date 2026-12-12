@@ -14,6 +14,8 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <AssemblyName>gta6box-shell-wpf</AssemblyName>
+    <!-- 老板要求「机器上只许一个客户端」：调试产物改后缀，用户不可能把它误认成装的那个 -->
+    <AssemblyName Condition="'$(Configuration)'=='Debug'">gta6box-shell-wpf.devtest</AssemblyName>
     <RootNamespace>GTA6Box.Shell.Wpf</RootNamespace>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <Version>0.1.0</Version>

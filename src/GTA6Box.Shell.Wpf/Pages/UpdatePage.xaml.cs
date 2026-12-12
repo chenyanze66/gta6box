@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text.Json;
 using System.Threading;
@@ -112,6 +112,11 @@ public partial class UpdatePage : UserControl
             OnDone(new ClientRunView(false, false, "查不到版本信息", "Network", 0, null, null, 0));
             return;
         }
+
+        // 壳更新（生产接线）：拿到 latest 之后判灰度命中，命中才下载+落 pending，不碰界面、不退出。
+        // 门禁通过 LatestProbe 注入假值，非空即不进这里——门禁绝不联网。
+        if (LatestProbe is null) await TryStageShellAsync();
+
         if (!string.IsNullOrWhiteSpace(current) && SameVersion(latest, current))
         {
             OnDone(new ClientRunView(false, true, null, "", 0, current, latest, 0));
@@ -156,6 +161,43 @@ public partial class UpdatePage : UserControl
             return m?.Latest;
         }
         catch { return null; }
+    }
+
+    /// <summary>
+    /// **壳更新的生产入口**（拿到 /api/latest 之后调）：
+    /// 读 `client.wpf_rollout` 判命中（allowlist 含本机 / mode=all / 分桶 &lt; percent），
+    /// 本地开关开（GTA6BOX_NEW_UI 未显式 =0），两条都满足才走 `TryFromLatest`：
+    /// 下载 → sha 校验交给 StagePending → 只落 data\shell-pending.json，界面照常用，退出时才替换。
+    /// </summary>
+    private async Task TryStageShellAsync()
+    {
+        try
+        {
+            // 门禁/自测必须彻底离线：GTA6BOX_UITEST 下设了就不碰网络。
+            // 只有断言要验这条链时才用 GTA6BOX_SHELL_STAGE_ALLOW=1 显式打开（那时 ApiClient 指向本地 mock）。
+            var uiTest = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GTA6BOX_UITEST"));
+            var allowed = Environment.GetEnvironmentVariable("GTA6BOX_SHELL_STAGE_ALLOW") == "1";
+            if (uiTest && !allowed)
+            {
+                ShellUpdater.Log(Root, "shell_stage_skip=uitest");
+                return;
+            }
+
+            var cfg = AppConfig.Load(Root);
+            using var api = new ApiClient(cfg.Server, TimeSpan.FromSeconds(10));
+            var m = await api.LatestAsync(CancellationToken.None);
+            var client = m?.Client;
+            if (client is null) { ShellUpdater.Log(Root, "shell_stage_skip=no_client"); return; }
+
+            var deviceId = DeviceIdentity.Load(Path.Combine(Root, "data", "device.json")).DeviceId;
+            var hit = ShellUpdater.WpfRolloutHit(client.WpfRollout, deviceId);
+            var localOn = Environment.GetEnvironmentVariable("GTA6BOX_NEW_UI") != "0";
+            var url = ShellUpdater.AbsUrl(cfg.Server, client.Url);
+            var ok = ShellUpdater.TryFromLatest(Root, hit, localOn, url, client.Sha256, client.Version);
+            ShellUpdater.Log(Root,
+                $"shell_stage hit={hit} bucket={ShellUpdater.BucketOf(deviceId)} local={localOn} ok={ok} ver={client.Version}");
+        }
+        catch (Exception ex) { ShellUpdater.Log(Root, "shell_stage_error=" + ex.GetType().Name); }
     }
 
     private static bool SameVersion(string a, string b) =>

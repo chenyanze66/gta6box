@@ -61,15 +61,41 @@ public partial class App : Application
     public static bool AutoStartChanged { get; private set; }
     public static string AutoStartReason { get; private set; } = "";
 
-    private string _root = @"D:\GTA6Box";
+    // 默认安装根 = **exe 所在目录**，不写死盘符路径：主程序换到安装根后，用户机器可能装在别处，
+    // 不传 --root 时必须按 exe 位置推断（否则读错配置，属 P0）。single-file 下 BaseDirectory 就是 exe 目录。
+    private string _root = System.IO.Path.GetDirectoryName(Environment.ProcessPath ?? "") ?? AppContext.BaseDirectory;
     private double _w = 1280, _h = 760;
     private string? _shotPath;
     private string? _selftestPath;
-    private bool _startHidden;   // --tray：开机自启时只进托盘，不弹窗
+    private bool _startHidden;
+    private string? _printRootPath;
+    /// <summary>`--exit-after-ms`：端到端验"用户正常退出 → 换壳"用，走 ExitApp() 本体。</summary>
+    private int _exitAfterMs;
+    /// <summary>上次壳替换失败原因（启动期读出，用于界面一行提示 + 上报）。</summary>
+    private static string? _shellSwapIssue;   // --tray：开机自启时只进托盘，不弹窗
+
+    /// <summary>点灯用：把启动路径打到固定文件（ASCII，禁用 stdout）。定位完即删。</summary>
+    internal static void Probe(string msg)
+    {
+        try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gta6box-startup-probe.log"), DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine); } catch { }
+    }
+
+    /// <summary>启动顺序诊断（ASCII，落 %TEMP%\startup-order.log）：早退分支太多，靠猜找不到。</summary>
+    private static void Order(string s)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "startup-order.log"),
+                DateTime.Now.ToString("HH:mm:ss.fff") + " " + s + Environment.NewLine);
+        }
+        catch { }
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        Probe("[startup] args=" + string.Join(",", e.Args));
 
         // ── 参数：--root <dir> / --size 1280x760 / --shot <png> ──
         for (int i = 0; i < e.Args.Length; i++)
@@ -82,24 +108,93 @@ public partial class App : Application
                 case "--size" when HasValue(i): ParseSize(e.Args[++i]); break;
                 case "--shot" when HasValue(i): _shotPath = e.Args[++i]; break;
                 case "--selftest" when HasValue(i): _selftestPath = e.Args[++i]; break;
+                // 门禁用：把推断出来的安装根写出去后立刻退出（验"不传 --root 时 root = exe 所在目录"）
+                case "--print-root" when HasValue(i): _printRootPath = e.Args[++i]; break;
                 case "--tray": _startHidden = true; break;
+                // 端到端验"用户正常退出换壳"用：n 毫秒后走 ExitApp() 本体（不复制逻辑），只在非门禁态生效
+                case "--exit-after-ms" when HasValue(i):
+                    if (int.TryParse(e.Args[++i], out var ams)) _exitAfterMs = ams; break;
+                case var a when a.StartsWith("--exit-after-ms=", StringComparison.Ordinal):
+                    if (int.TryParse(a["--exit-after-ms=".Length..], out var bms)) _exitAfterMs = bms; break;
             }
+        }
+
+        Probe("[startup] printroot_path=" + (_printRootPath ?? "(null)") + " shot=" + (_shotPath ?? "(null)") + " selftest=" + (_selftestPath ?? "(null)"));
+        if (_exitAfterMs > 0) Probe("[startup] exit_after_ms=" + _exitAfterMs + " path=ExitApp");
+        // --print-root：只输出推断出的安装根后退出（门禁验"不传 --root 时 root = exe 所在目录"）
+        if (!string.IsNullOrWhiteSpace(_printRootPath))
+        {
+            Probe("[shutdown] reason=print_root");
+            try { System.IO.File.WriteAllText(_printRootPath!, _root); } catch { }
+            Shutdown(0);
+            return;
         }
 
         // ── 灰度开关 ──
         // 本壳**就是产品**：双击桌面图标 / 安装根主 exe 必须能直接起来，不许依赖外部环境变量
         // （快捷方式设不了环境变量，靠 .bat 兜着是历史遗留，那个 bat 也正是桌面图标显示成白窗口的根源）。
         // 所以判据反过来：未设置=放行；只有显式 GTA6BOX_NEW_UI=0 才关断（留给对比排查/紧急止血用）。
+        // 壳自动替换：启动期清 .new/.part 残留 + 读上次替换日志（末行不是 RESULT OK 就上报并提示，禁止静默）
+        try { _shellSwapIssue = Pages.ShellUpdater.CleanupOnStart(_root); } catch { }
+
+        // 运行期更新的**真实接线点**（测试也走这条）：命中→下载→落 pending，不碰界面、不退出。
+        // 门禁用一个受控 seam 注入"已下载好的新壳"，这样断言走的是启动路径本身，不是直接调方法。
+        var stageSpec = Environment.GetEnvironmentVariable("GTA6BOX_SHELL_UPDATE_STAGE");
+        Order("step2 seam spec_len=" + (stageSpec?.Length ?? -1) + " shot=" + (_shotPath is null ? "null" : "set"));
+        if (!string.IsNullOrWhiteSpace(stageSpec))
+        {
+            var parts = stageSpec.Split('|');
+            if (parts.Length >= 2)
+            {
+                // 走**真实链路**：本地 HTTP 供出新壳 → TryFromLatest（命中→下载→sha 校验→落 pending）
+                var okStage = Pages.ShellUpdater.ServeAndStage(_root, parts[0], parts[1], parts.Length > 2 ? parts[2] : "seam-test");
+                Order("step3 stage=" + okStage + " pending=" + System.IO.File.Exists(Pages.ShellUpdater.PendingPath(_root)) + " root=" + _root);
+            }
+        }
+
+        // 门禁模式：先挂崩溃兜底，再干任何会抛异常的事（XAML 解析异常是启动期抛的，
+        // 不挂就是冒到 Windows、弹 WerFault 对话框抢老板屏幕）
+        bool gateMode = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GTA6BOX_UITEST"));
+        if (gateMode)
+        {
+            Pages.CrashGuard.Install(Environment.GetEnvironmentVariable("GTA6BOX_UITEST"));
+            // 门禁自测用：故意抛一个异常，验证"崩了也不弹 Windows 错误框、退出码非 0、报告有详情"
+            if (Array.IndexOf(e.Args, "--crash-probe") >= 0)
+                throw new InvalidOperationException("crash-probe");
+        }
+
         bool killed = Environment.GetEnvironmentVariable("GTA6BOX_NEW_UI") == "0";
+        Probe("[startup] new_ui_killed=" + killed);
         if (killed && _shotPath is null && _selftestPath is null)
         {
+            Probe("[shutdown] reason=new_ui_off");
             Log("跳过启动：GTA6BOX_NEW_UI=0（显式关断）");
             Shutdown(2);
             return;
         }
 
-        // ── 单实例（截图/自测模式不进互斥，避免评审时被正在运行的实例挡住）──
-        if (_shotPath is null && _selftestPath is null)
+        // ── 单实例 ──
+        // 一次性进程不进互斥：截图(--shot)、自测(--selftest)、**以及门禁(GTA6BOX_UITEST)**。
+        // 门禁不清 tray 常驻的真实实例（那是用户的 App），所以必须自己让开，否则 created=false 直接 exit 0、
+        // 报告一行不写——21:16 那次「0.1 秒退出、报告不生成」就是这么来的（占用者是 tray 里的 D:\GTA6Box\GTA6Box.exe）。
+
+        // 一次性进程（--selftest）遇到互斥被占，**必须报错退出**，不许静默 exit 0。
+        // 教训：21:16 起托盘里那个真实实例占着锁，门禁每轮都"退出 0、报告零行"，看起来像通过。
+        if (_selftestPath is not null)
+        {
+            bool held = false;
+            try { using var probeLock = Mutex.OpenExisting(MutexName); held = true; } catch { }
+            if (held)
+            {
+                const string why = "[gate] 检测到已有实例持有 Global\\GTA6Box-Shell-Wpf，门禁无法执行";
+                Probe("[shutdown] reason=mutex_held_by_other_instance");
+                try { System.IO.File.WriteAllLines(_selftestPath, new[] { why, "RESULT FAIL (1 failed)" }); } catch { }
+                Log(why);
+                Shutdown(4);
+                return;
+            }
+        }
+        if (_shotPath is null && _selftestPath is null && !gateMode)
         {
             _mutex = new Mutex(true, MutexName, out bool created);
             _ownsMutex = created;
@@ -113,6 +208,7 @@ public partial class App : Application
                     signal.Set();
                 }
                 catch { }
+                Probe("[shutdown] reason=mutex_held_existing_instance");
                 Log("已有实例在运行（" + MutexName + "），已请求它显示主界面，本次退出");
                 Shutdown(0);
                 return;
@@ -126,7 +222,8 @@ public partial class App : Application
         // 门禁模式跳过：它是从 bin\Debug 跑的，自愈会把用户的自启项指到调试目录——门禁里由
         // TrayGate 自己调 Heal() 验逻辑，并负责还原。
         bool uiTestMode = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GTA6BOX_UITEST"));
-        if (_shotPath is null && _selftestPath is null && !uiTestMode)
+        if (_shotPath is null && _selftestPath is null && !uiTestMode
+            && Environment.GetEnvironmentVariable("GTA6BOX_NO_AUTOSTART_HEAL") != "1")
         {
             try
             {
@@ -140,11 +237,21 @@ public partial class App : Application
             catch { }
         }
 
-        _window = new MainWindow(_root, _w, _h);
+        try
+        {
+            _window = new MainWindow(_root, _w, _h);
+        }
+        catch (Exception ex)
+        {
+            // XAML 解析异常（资源名写错这类）在这里拦住：写报告 + 非零退出，
+            // 不许穿透到 Windows 弹「应用程序错误」对话框抢老板屏幕
+            if (gateMode) Pages.CrashGuard.Fatal("MainWindow/XAML", ex);
+            throw;
+        }
         MainWindow = _window;
 
         // 监听"叫出来"信号：第二个实例双击桌面图标时置位，这里把窗口显示并前置
-        if (_shotPath is null && _selftestPath is null)
+        if (_shotPath is null && _selftestPath is null && !gateMode)
         {
             try
             {
@@ -166,7 +273,35 @@ public partial class App : Application
         _window.SourceInitialized += (_, _) => WindowRounding.Apply(_window, 10);
         _window.SizeChanged += (_, _) => WindowRounding.Apply(_window, 10);
 
-        if (_shotPath is null) SetupTray();
+        // 门禁/自测模式：壳**完全不可见**，不建托盘、不进任务栏、不抢焦点、挪到屏幕外。
+        // 老板的原话是「能不能只弄一个客户端，现在总是启动两个」——根因就是我们每跑一次门禁
+        // 就从 bin\Debug 拉起一个同名同标题的窗口，他根本分不清哪个是真的。
+        // 截图本来就走 RenderTargetBitmap 离屏渲染，不需要窗口真的显示出来。
+        if (gateMode)
+        {
+            _window.ShowInTaskbar = false;
+            _window.ShowActivated = false;
+            _window.WindowStartupLocation = WindowStartupLocation.Manual;
+            _window.Left = -20000;
+            _window.Top = -20000;
+            _window.Opacity = 0;
+        }
+
+        if (_shotPath is null) SetupTray();   // 门禁模式也建托盘对象，但 Visible=false（图标本身不弹窗、菜单断言还要用）
+
+        // ── --exit-after-ms：端到端验「用户在托盘点退出 → 换壳」 ──
+        // 必须走 ExitApp() **本体**（只有它会记 TrayInvoked「退出」并调 TryHandOffSwap），
+        // 复制一份退出逻辑就等于验了另一条路。门禁/自测态已有自己的快速退出，这里不生效。
+        var exitAfterLive = _exitAfterMs > 0 && _shotPath is null && _selftestPath is null && !gateMode;
+        if (exitAfterLive)
+        {
+            _window.Loaded += (_, _) =>
+            {
+                var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(_exitAfterMs) };
+                t.Tick += (__, _) => { t.Stop(); ExitApp(); };
+                t.Start();
+            };
+        }
 
         // ── 截图模式：渲染一帧落盘后退出（用于评审取证，不参与正常启动） ──
         if (_shotPath is not null)
@@ -184,7 +319,7 @@ public partial class App : Application
         if (_selftestPath is not null) { RunSelfTest(_selftestPath); return; }
         // --tray（开机自启）：只进托盘，不弹窗打扰；用户点托盘图标再打开
         if (_startHidden && _shotPath is null) { _window.HideToTray(); return; }
-        if (_shotPath is null) WindowRounding.BringToFront(_window);   // 起来要置前，否则被别的窗口盖住像"没反应"
+        if (_shotPath is null && !gateMode) WindowRounding.BringToFront(_window);   // 起来要置前，否则被别的窗口盖住像"没反应"
     }
 
     private void ParseSize(string s)
@@ -207,7 +342,8 @@ public partial class App : Application
         {
             Icon = icon,
             Text = "GTA6Box 中文配置台",
-            Visible = true,
+            // 门禁模式不显示托盘图标：老板屏幕上不能多出任何 GTA6Box 痕迹（菜单/图标对象仍建，断言要用）
+            Visible = Environment.GetEnvironmentVariable("GTA6BOX_UITEST") is null,
         };
         TrayHasIcon = icon is not null;
 
@@ -343,14 +479,35 @@ public partial class App : Application
         _window?.ShowUpdatePage();
     }
 
-    /// <summary>托盘「退出」：真正结束进程（关窗只是收进托盘，退出只从这里走）。</summary>
+    /// <summary>门禁用：从外部验「退出走的是 ExitApp 这条路」（门禁态 ExitApp 只记录+return，不会真退）。</summary>
+    internal void ExitForTest() => ExitApp();
+
+    /// <summary>
+    /// 托盘「退出」：真正结束进程（关窗只是收进托盘，退出只从这里走）。
+    /// **`--tray` 常驻用户与手动点退出走的是同一个入口**——这里不接线，常驻用户永远不更新。
+    /// </summary>
     private void ExitApp()
     {
         _trayInvoked.Add("退出");
         // 门禁模式下只记录，不然跑到一半进程没了、报告都写不出来
         if (!string.IsNullOrWhiteSpace(_selftestPath) || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GTA6BOX_UITEST")))
             return;
+
+        // 换壳必须在 Shutdown **之前**起替换器：顺序反了，壳先没了、替换器还没起来就丢更新。
+        TryHandOffSwap();
         Shutdown(0);
+    }
+
+    /// <summary>退出时把换壳交棒给替换器（仅当运行期已落 pending 标记）。失败不影响退出。</summary>
+    private void TryHandOffSwap()
+    {
+        try
+        {
+            if (Pages.ShellUpdater.ReadPending(_root) is null) return;
+            var target = Environment.ProcessPath ?? System.IO.Path.Combine(_root, "GTA6Box.exe");
+            Pages.ShellUpdater.LaunchSwapper(_root, target);
+        }
+        catch { }
     }
 
     /// <summary>门禁回执：这一项有没有、能不能点、点了没有。</summary>
