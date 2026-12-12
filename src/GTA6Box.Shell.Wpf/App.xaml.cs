@@ -122,6 +122,8 @@ public partial class App : Application
         }
 
         Probe("[startup] printroot_path=" + (_printRootPath ?? "(null)") + " shot=" + (_shotPath ?? "(null)") + " selftest=" + (_selftestPath ?? "(null)"));
+        // 告诉 MainWindow：这次走 --selftest，别再跑界面自测那一套（两套会互相切页，制造假红）
+        if (_selftestPath is not null) Environment.SetEnvironmentVariable("GTA6BOX_SELFTEST_MODE", "1");
         if (_exitAfterMs > 0) Probe("[startup] exit_after_ms=" + _exitAfterMs + " path=ExitApp");
         // --print-root：只输出推断出的安装根后退出（门禁验"不传 --root 时 root = exe 所在目录"）
         if (!string.IsNullOrWhiteSpace(_printRootPath))
@@ -326,8 +328,7 @@ public partial class App : Application
             try { Pages.ShellHeartbeat.Start(_root); } catch { }
         }
 
-        if (_selftestPath is not null) { RunSelfTest(_selftestPath); return; }
-        // --tray（开机自启）：只进托盘，不弹窗打扰；用户点托盘图标再打开
+        if (_selftestPath is not null) { RunSelfTest(_selftestPath); return; }        // --tray（开机自启）：只进托盘，不弹窗打扰；用户点托盘图标再打开
         if (_startHidden && _shotPath is null) { _window.HideToTray(); return; }
         if (_shotPath is null && !gateMode) WindowRounding.BringToFront(_window);   // 起来要置前，否则被别的窗口盖住像"没反应"
     }

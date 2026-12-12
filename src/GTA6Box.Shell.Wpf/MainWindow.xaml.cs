@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -185,6 +185,23 @@ public partial class MainWindow : Window
         // ── 交互自测：GTA6BOX_UITEST=<文件> 时跑数据链路 + 逐按钮断言后退出（退出码=失败数）──
         // 必须等页面与按钮都进可视化树才跑，所以挂在 Loaded 上，不在构造期同步执行。
         var utFile = Environment.GetEnvironmentVariable("GTA6BOX_UITEST");
+        // **两套自测不许同时跑**：`--selftest` 已经在 App 层跑一份（App.RunSelfTest），
+        // 这时若 GTA6BOX_UITEST 也有值，这里会再跑一份，两套互相切页 → 导航断言乱跳
+        // （实测 CurrentIndex 出现 0/5/1 三种值，还被当成"导航坏了"上报）。
+        // 另外值必须是像个路径的字符串：有人把它设成 "1" 时，报告会被写到当前目录一个叫 `1` 的文件里。
+        var selftestMode = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GTA6BOX_SELFTEST_MODE"));
+        bool utIsPath = !string.IsNullOrWhiteSpace(utFile) &&
+                        (utFile!.Contains('\\') || utFile.Contains('/') || utFile.Contains(".txt"));
+        if (!string.IsNullOrWhiteSpace(utFile) && !selftestMode && !utIsPath)
+        {
+            App.Probe("[gate] utFile_not_path=" + utFile + " skip_ui_selftest");
+            utFile = null;
+        }
+        if (selftestMode && !string.IsNullOrWhiteSpace(utFile))
+        {
+            App.Probe("[gate] selftest_mode=1 skip_ui_selftest");
+            utFile = null;
+        }
         if (!string.IsNullOrWhiteSpace(utFile))
         {
             BuildNav();
