@@ -239,6 +239,73 @@ def check_code(code: str, fingerprint: str) -> dict:
         return {"state": "unused", "detail": "可用"}
 
 
+def rebind_code(device_id: str, code: str, actor: str = "client") -> dict[str, Any]:
+    """把一台已存在的设备换绑到一个新激活码。
+
+    - 只认 unused 的码：invalid / disabled / bound 一律不绑
+    - 旧码保持原状（不改 disabled、不解绑），换绑不等于复活旧码
+    - 同一设备重复提交同一码视为幂等（state=same）
+    """
+    normalized = (code or "").strip().upper()
+    now = time.time()
+    if not normalized:
+        return {"ok": False, "state": "invalid", "detail": "激活码为空"}
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        dev = c.execute("SELECT id FROM devices WHERE id=?", (device_id,)).fetchone()
+        if not dev:
+            c.execute("ROLLBACK")
+            return {"ok": False, "state": "no_device", "detail": "设备未注册"}
+        cr = c.execute("SELECT * FROM codes WHERE code=?", (normalized,)).fetchone()
+        if not cr:
+            c.execute("ROLLBACK")
+            return {"ok": False, "state": "invalid", "detail": "激活码不存在"}
+        if cr["disabled"]:
+            c.execute("ROLLBACK")
+            return {"ok": False, "state": "disabled", "detail": "激活码已停用"}
+        if cr["device_id"] and cr["device_id"] != device_id:
+            c.execute("ROLLBACK")
+            return {"ok": False, "state": "bound", "detail": "激活码已被其他机器使用"}
+        if cr["device_id"] == device_id:
+            c.execute("COMMIT")
+            return {"ok": True, "state": "same", "detail": "已绑定本机"}
+        old = [r["code"] for r in c.execute(
+            "SELECT code FROM codes WHERE device_id=? AND code<>?", (device_id, normalized))]
+        c.execute("UPDATE codes SET device_id=?, used_at=COALESCE(used_at, ?) WHERE code=?",
+                  (device_id, now, normalized))
+        c.execute("COMMIT")
+    event("rebind", "设备 " + device_id + " 换绑 " + normalized
+          + "（旧码: " + (", ".join(old) or "无") + "）", actor)
+    return {"ok": True, "state": "rebound", "device_id": device_id, "code": normalized,
+            "previous": old}
+
+
+def entitlement(device_id: str) -> dict[str, Any]:
+    """按设备查授权状态（客户端重启后靠它判断是否被停用）。
+
+    state:
+      active    至少有一个未停用的码绑定在本机
+      disabled  绑定在本机的码全部被停用（管理员主动动作）
+      none      本机没有任何码（从未激活）
+    """
+    with db() as c:
+        rows = c.execute("SELECT code, disabled, used_at FROM codes WHERE device_id=? ORDER BY used_at",
+                         (device_id,)).fetchall()
+    if not rows:
+        return {"state": "none", "ever_activated": False, "active_codes": 0,
+                "disabled_codes": 0, "codes": [], "checked_at": int(time.time())}
+    enabled = [r for r in rows if not r["disabled"]]
+    masked = []
+    for r in rows:
+        k = r["code"]
+        masked.append((k[:5] + "-****-****-" + k[-4:]) if len(k) > 9 else k)
+    return {"state": "active" if enabled else "disabled",
+            "ever_activated": True,
+            "active_codes": len(enabled),
+            "disabled_codes": len(rows) - len(enabled),
+            "codes": masked,
+            "checked_at": int(time.time())}
+
 def add_probe(fingerprint: str, gpu: str, vendor: str, cpu: str, ram_mb: int, os_name: str) -> int:
     """探针上报：只记硬件画像，不建设备、不占激活码。"""
     with db() as c:
@@ -482,11 +549,21 @@ def delete_device(device_id: str, unbind_codes: bool = True) -> dict[str, Any]:
 
 
 def codes_stats() -> dict[str, int]:
+    """激活码统计，两个口径并列（不合并）：
+
+    - used            已用码数：含换绑后仍保留绑定的旧码（审计要看历史上用过哪些码）
+    - active_devices  真正在用多少台：按 device_id 去重
+
+    换过码的机器会出现 used > active_devices，属正常。
+    """
     with db() as c:
         total = c.execute("SELECT COUNT(*) FROM codes").fetchone()[0]
         used = c.execute("SELECT COUNT(*) FROM codes WHERE device_id IS NOT NULL").fetchone()[0]
         disabled = c.execute("SELECT COUNT(*) FROM codes WHERE disabled = 1").fetchone()[0]
-    return {"total": total, "used": used, "free": total - used, "disabled": disabled}
+        active_devices = c.execute(
+            "SELECT COUNT(DISTINCT device_id) FROM codes WHERE device_id IS NOT NULL").fetchone()[0]
+    return {"total": total, "used": used, "active_devices": active_devices,
+            "free": total - used, "disabled": disabled}
 
 
 def code_unbind(code: str) -> bool:
