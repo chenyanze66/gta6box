@@ -143,10 +143,10 @@ def _migrate(c: sqlite3.Connection) -> None:
         "devices": {"note": "TEXT", "diag_at": "REAL", "uninstalled_at": "REAL",
                     "app_running": "INTEGER NOT NULL DEFAULT 0", "app_seen": "REAL",
                     "boost": "INTEGER NOT NULL DEFAULT 0", "boost_at": "REAL", "queued_at": "REAL", "last_claim_at": "REAL",
-                    "cpu": "TEXT", "ram_mb": "INTEGER",
+                    "cpu": "TEXT", "ram_mb": "INTEGER", "shell": "TEXT",
                     "extract_phase": "TEXT", "extract_percent": "INTEGER", "extract_file": "TEXT",
                     "extract_at": "REAL"},
-        "reports": {"summary": "TEXT", "gpu": "TEXT", "duration_s": "REAL", "os": "TEXT"},
+        "reports": {"summary": "TEXT", "gpu": "TEXT", "duration_s": "REAL", "os": "TEXT", "shell": "TEXT"},
     }
     for table, cols in wanted.items():
         existing = _columns(c, table)
@@ -859,19 +859,20 @@ def report(device_id: str, kind: str, version: str | None, ok: bool, detail: str
            summary: str | None = None, client_ver: str | None = None,
            payload_ver: str | None = None, gpu: str | None = None,
            duration_s: float | None = None, os_name: str | None = None,
-           cpu: str | None = None, ram_mb: int | None = None) -> None:
+           cpu: str | None = None, ram_mb: int | None = None,
+           shell: str | None = None) -> None:
     now = time.time()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         c.execute("INSERT INTO reports (device, kind, version, ok, detail, summary, created_at, "
-                  "gpu, duration_s, os) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  "gpu, duration_s, os, shell) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                   (device_id, kind, version, 1 if ok else 0, detail, summary, now,
-                   gpu, duration_s, os_name))
+                   gpu, duration_s, os_name, shell))
         c.execute("UPDATE devices SET last_seen=?, "
                   "client_ver=COALESCE(?,client_ver), payload_ver=COALESCE(?,payload_ver), "
                   "gpu=COALESCE(NULLIF(?,''),gpu), cpu=COALESCE(NULLIF(?,''),cpu), "
-                  "ram_mb=COALESCE(NULLIF(?,0),ram_mb) WHERE id=?",
-                  (now, client_ver, payload_ver, gpu or "", cpu or "", ram_mb or 0, device_id))
+                  "ram_mb=COALESCE(NULLIF(?,0),ram_mb), shell=COALESCE(NULLIF(?,''),shell) WHERE id=?",
+                  (now, client_ver, payload_ver, gpu or "", cpu or "", ram_mb or 0, shell or "", device_id))
         if kind == "uninstalled":
             c.execute("UPDATE devices SET uninstalled_at=? WHERE id=?", (now, device_id))
         if ok and kind == "applied" and version:
@@ -1215,6 +1216,13 @@ def purge_reports(cutoff: float) -> int:
         c.execute("COMMIT")
     return int(n)
 
+
+def shell_split() -> dict[str, int]:
+    """灰度看板：统计每台设备实际在跑哪种壳（winforms / wpf / 未知）。"""
+    with db() as c:
+        rows = c.execute("SELECT COALESCE(NULLIF(shell,''),'(未知)') AS s, COUNT(*) AS n "
+                         "FROM devices GROUP BY 1").fetchall()
+    return {r["s"]: r["n"] for r in rows}
 
 def versions_counts() -> dict[str, int]:
     with db() as c:
