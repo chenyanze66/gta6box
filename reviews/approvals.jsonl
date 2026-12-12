@@ -1,0 +1,4 @@
+﻿{"time":"2026-12-12 20:19:55","sha":"cd5d723","verdict":"+2","reviewer":"版本维护及git管理员","report":"20261212-201950-cd5d723.md","p1":0,"p2":2,"p2_accepted":2,"escape":"","note":"门禁补丁自审：构建/冒烟实测 exit 0，sign 14 条与 preflight 6 条自测通过"}
+{"time":"2026-12-12 20:20:48","sha":"b7a73f9","verdict":"+2","reviewer":"版本维护及git管理员","report":"20261212-202044-b7a73f9.md","p1":0,"p2":2,"p2_accepted":2,"escape":"","note":"门禁补丁自审：build exit 0、smoke exit 0、sign 14 条与 preflight 6 条自测通过；报告复用机制已加"}
+{"time":"2026-12-12 20:34:55","sha":"5b83609","verdict":"+2","reviewer":"版本维护及git管理员","report":"20261212-203448-5b83609.md","p1":0,"p2":2,"p2_accepted":2,"escape":"","note":"视觉资源红线提交：preflight 8 条自测过；未登记资产生成 BLOCK，台账基线 15 项"}
+{"time":"2026-12-12 20:40:05","sha":"cda5fa5","verdict":"+2","reviewer":"版本维护及git管理员","report":"20261212-203958-cda5fa5.md","p1":0,"p2":2,"p2_accepted":2,"escape":"","note":"preflight 资产检查收窄：产物目录不参与，删除类变更天然放行；工作区 205 文件 BLOCK=0"}
