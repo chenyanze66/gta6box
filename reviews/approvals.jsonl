@@ -26,3 +26,6 @@
 {"time":"2026-12-13 00:13:23","sha":"ce6ff96","verdict":"+2","reviewer":"版本维护及git管理员","report":"20261213-001312-ce6ff96.md","p1":0,"p2":0,"p2_accepted":0,"escape":"","note":"定版提交（2026-12-13）"}
 {"time":"2026-12-13 00:15:28","sha":"ce3bdbf","verdict":"+2","reviewer":"版本维护及git管理员","report":"","p1":0,"p2":14,"p2_accepted":14,"escape":"","note":"定版前补签（分批复检）"}
 {"time":"2026-12-13 00:15:29","sha":"d271658","verdict":"+2","reviewer":"版本维护及git管理员","report":"","p1":0,"p2":25,"p2_accepted":25,"escape":"","note":"定版前补签（分批复检）"}
+{"time":"2026-12-13 00:16:26","sha":"6b48b8d","verdict":"+2","reviewer":"版本维护及git管理员","report":"20261213-001621-6b48b8d.md","p1":0,"p2":0,"p2_accepted":0,"escape":"","note":"发版前仓库配置改动"}
+{"time":"2026-12-13 00:16:27","sha":"dff83f6","verdict":"+2","reviewer":"版本维护及git管理员","report":"20261213-001625-dff83f6.md","p1":0,"p2":0,"p2_accepted":0,"escape":"","note":"发版前仓库配置改动"}
+{"time":"2026-12-13 00:16:35","sha":"f8459df","verdict":"+2","reviewer":"版本维护及git管理员","report":"20261213-001603-f8459df.md","p1":0,"p2":0,"p2_accepted":0,"escape":"","note":"sign 签发支持分批：单提交复检 P1=0 P2=0"}
