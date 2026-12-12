@@ -16,6 +16,20 @@ $TextExt = @('.cs', '.ps1', '.psm1', '.py', '.js', '.ts', '.json', '.md', '.xaml
 $SensitivePattern = '(^|/)(\.env|\.secrets/|id_rsa|id_ed25519)|\.(key|pfx|pem|p12|db|db-wal|db-shm|snk)$'
 $JunkPattern = '\.(log|tmp|bak|orig|rej)$|(^|/)Thumbs\.db$|(^|/)\.DS_Store$'
 $BigFileMB = 20
+# 视觉资源（ui设计师 统一管）：新增/替换必须先在 docs/视觉资源确认.md 登记 sha256 前 16 位
+$VisualExt = @('.ico', '.png', '.jpg', '.jpeg', '.svg', '.ttf', '.otf', '.webp')
+$VisualLedgerRel = 'docs/视觉资源确认.md'
+
+function Get-VisualApprovals([string]$repoPath) {
+    $map = @{}
+    $ledger = Join-Path $repoPath ($VisualLedgerRel -replace '/', '\')
+    if (-not (Test-Path $ledger)) { return $map }
+    foreach ($line in (Get-Content $ledger -Encoding UTF8)) {
+        $m = [regex]::Match($line, '([0-9a-fA-F]{16})')
+        if ($m.Success) { $map[$m.Groups[1].Value.ToLower()] = $true }
+    }
+    return $map
+}
 
 function Split-Z([string]$raw) {
     # git -z 输出以 NUL 分隔；中文路径必须走这条路，否则会被加引号转义成非法路径
@@ -38,7 +52,7 @@ function Get-FileList([string]$repoPath, [switch]$onlyStaged, [switch]$includeWo
     return @($out | Sort-Object -Unique)
 }
 
-function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [switch]$releaseCheck, [switch]$quiet) {
+function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [switch]$releaseCheck, [switch]$quiet, [hashtable]$visualMap = $null) {
     $block = New-Object System.Collections.ArrayList
     $warn = New-Object System.Collections.ArrayList
 
@@ -61,6 +75,13 @@ function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [sw
             continue
         }
         $ext = [IO.Path]::GetExtension($f).ToLower()
+        # 视觉资源不看文本白名单，先于文本检查执行
+        if ($VisualExt -contains $ext) {
+            $vsha = (Get-FileHash $full -Algorithm SHA256).Hash.Substring(0, 16).ToLower()
+            if (-not ($visualMap -and $visualMap.ContainsKey($vsha))) {
+                [void]$block.Add('视觉资源未登记 ui 确认：' + $f + '（sha256前16=' + $vsha + '）→ 先登记到 ' + $VisualLedgerRel)
+            }
+        }
         if ($TextExt -notcontains $ext) { continue }
 
         $text = ''
@@ -82,6 +103,7 @@ function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [sw
                 [void]$warn.Add('含中文但无 UTF-8 BOM（PS 5.1 按 GBK 读可能解析崩）：' + $f)
             }
         }
+
 
         if ($ext -eq '.py') {
             $py = Get-Command python -ErrorAction SilentlyContinue
@@ -151,10 +173,18 @@ if ($SelfTest) {
     if (-not ($r2.Warn -match '过短|无信息量')) { Write-Host '[selftest] 未提示提交信息问题'; $fail++ }
 
     $r3 = Invoke-Preflight -repoPath $tmp -files @('src\ok.ps1') -msg 'fix: 补测试' -releaseCheck -quiet
+    # 视觉资源红线：未登记必拦，登记后放行
+    $png = Join-Path $tmp 'src\icon.png'
+    [IO.File]::WriteAllBytes($png, [byte[]](1..32))
+    $r4 = Invoke-Preflight -repoPath $tmp -files @('src\icon.png') -msg 'fix: 换图标' -quiet -visualMap @{}
+    if (-not ($r4.Block -match '视觉资源未登记')) { Write-Host '[selftest] 未登记视觉资源未被拦'; $fail++ }
+    $vsha = (Get-FileHash $png -Algorithm SHA256).Hash.Substring(0, 16).ToLower()
+    $r5 = Invoke-Preflight -repoPath $tmp -files @('src\icon.png') -msg 'fix: 换图标' -quiet -visualMap @{ $vsha = $true }
+    if ($r5.Block.Count -ne 0) { Write-Host '[selftest] 已登记视觉资源被误拦'; $fail++ }
     if (-not ($r3.Block -match '版本不一致|没有 v1\.3\.0dev')) { Write-Host '[selftest] 未识别版本不一致'; $fail++ }
 
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    if ($fail -eq 0) { Write-Host '[selftest] 通过（6 条）'; exit 0 }
+    if ($fail -eq 0) { Write-Host '[selftest] 通过（8 条）'; exit 0 }
     Write-Host ('[selftest] 失败 ' + $fail + ' 条')
     exit 1
 }
@@ -168,7 +198,8 @@ if ($files.Count -eq 0) {
     exit 0
 }
 
-$res = Invoke-Preflight -repoPath $Repo -files $files -msg $Message -releaseCheck:([bool]$Release) -quiet:([bool]$Quiet)
+$visualMap = Get-VisualApprovals -repoPath $Repo
+$res = Invoke-Preflight -repoPath $Repo -files $files -msg $Message -releaseCheck:([bool]$Release) -quiet:([bool]$Quiet) -visualMap $visualMap
 
 Write-Host ('[preflight] 检查 ' + $files.Count + ' 个文件：BLOCK=' + $res.Block.Count + '  WARN=' + $res.Warn.Count)
 foreach ($b in $res.Block) { Write-Host ('  [BLOCK] ' + $b) }

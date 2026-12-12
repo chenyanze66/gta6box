@@ -168,7 +168,8 @@ if ($reuseReport) {
 }
 
 
-$usage = $resp.usage
+$usage = $null
+if ($resp) { $usage = $resp.usage }
 if ($usage) { Write-Host ('[review] token：入 ' + $usage.prompt_tokens + ' / 出 ' + $usage.completion_tokens) }
 
 $p1 = ([regex]::Matches($text, '(?m)^\|\s*P1\s*\|')).Count

@@ -86,7 +86,8 @@ function Test-ReportForSha([string]$path, [string]$sha) {
     $text = ''
     try { $text = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) } catch { return $false }
     $mark = Get-ReportShaMark $text
-    if (-not $mark) { return $true }
+    # 没有 SHA 标记的旧报告一律不认：宁可用 -ForceReview 重跑，也不把签字绑到错的报告上
+    if (-not $mark) { return $false }
     $target = $sha.Trim().ToLower()
     if ($mark.Length -lt 7) { return $false }
     return $target.StartsWith($mark)
@@ -216,6 +217,7 @@ if (-not $Sha) { Write-Host '[sign] 缺 -Sha（或 -Head 分支不存在）'; Po
 if ($Sha.Length -gt 7) { $shortSha = $Sha.Substring(0, 7) } else { $shortSha = $Sha }
 
 $report = Find-Report $reportDir $Sha
+if ($report -and -not (Test-ReportForSha $report $Sha)) { $report = '' }
 $stats = @{ P1 = 0; P2 = 0; Ok = $false; Empty = $true }
 if ($report) { $stats = Get-ReportStats ([IO.File]::ReadAllText($report, [Text.Encoding]::UTF8)) }
 
