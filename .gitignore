@@ -62,3 +62,6 @@ tmp/
 /out/
 /output/
 /data/
+
+# 签字台账运行期文件（发版前导出快照到 docs/）
+reviews/
