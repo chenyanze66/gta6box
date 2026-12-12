@@ -91,8 +91,21 @@ if (-not $DryRun) {
     } catch {
         Say ('[swap] FAIL replace_failed ' + $_.Exception.GetType().Name)
         if (Test-Path $tempNew) { Remove-Item -LiteralPath $tempNew -Force -ErrorAction SilentlyContinue; Say '[swap] cleaned temp_new' }
-        Copy-Item -LiteralPath $backupPath -Destination $mainPath -Force -ErrorAction SilentlyContinue
-        Say ('[swap] rolled_back sha256=' + (Get-Sha $mainPath))
+        # 回滚本身也会失败：不许吞异常，也不许在没恢复成功时打印 rolled_back
+        try {
+            Copy-Item -LiteralPath $backupPath -Destination $mainPath -Force -ErrorAction Stop
+        } catch {
+            Say ('[swap] FAIL rollback_copy_failed ' + $_.Exception.GetType().Name + ' backup=' + (Split-Path $backupPath -Leaf))
+            Say '[swap] RESULT FAIL manual_restore_required'
+            exit 3
+        }
+        $restoredSha = Get-Sha $mainPath
+        if ($restoredSha -ne $oldSha) {
+            Say ('[swap] FAIL rollback_sha_mismatch want=' + $oldSha + ' got=' + $restoredSha)
+            Say '[swap] RESULT FAIL manual_restore_required'
+            exit 3
+        }
+        Say ('[swap] rolled_back sha256=' + $restoredSha)
         exit 2
     }
     $newSha = Get-Sha $mainPath
