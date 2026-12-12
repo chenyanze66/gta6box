@@ -10,6 +10,7 @@
         <Grid Grid.Column="0">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="12" />
                 <RowDefinition Height="*" /><RowDefinition Height="12" /><RowDefinition Height="Auto" />
+                <RowDefinition Height="12" /><RowDefinition Height="Auto" />
                 <RowDefinition Height="12" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
 
             <Border Grid.Row="0" CornerRadius="{StaticResource R.Panel}" Background="{StaticResource B.CardGrad}"
@@ -79,6 +80,25 @@
                     <TextBlock x:Name="TxtAdvNote" Style="{StaticResource T.Dim}" Margin="0,8,0,0" TextWrapping="Wrap"
                                Text="实验性：调的是每帧图形管线等待预算，不同值会改变画面完整性；卡顿或贴图缺失就换一档或关掉。" />
                     <TextBlock x:Name="TxtAdvHint" Style="{StaticResource T.Dim}" Margin="0,4,0,0" TextWrapping="Wrap" Text="" />
+                </StackPanel>
+            </Border>
+
+            <!-- 缓存：自动检测、手动清理。清理动作只在用户点按钮并确认后执行，绝不自动跑。 -->
+            <Border Grid.Row="8" CornerRadius="{StaticResource R.Panel}" Background="{StaticResource B.CardGrad}"
+                    BorderBrush="{StaticResource B.Stroke}" BorderThickness="1" Padding="16,12,16,12">
+                <StackPanel>
+                    <Grid Margin="0,0,0,8">
+                        <TextBlock Text="缓存" Style="{StaticResource T.Body}" VerticalAlignment="Center" />
+                        <Button x:Name="BtnCacheClean" Height="24" Padding="12,0" HorizontalAlignment="Right"
+                                Style="{StaticResource Btn.Ghost}" Click="OnCacheClean"
+                                AutomationProperties.Name="清理缓存" AutomationProperties.AutomationId="btn-cache-clean">
+                            <TextBlock x:Name="TxtCacheClean" Text="清理" Style="{StaticResource T.Dim}"
+                                       Foreground="{StaticResource B.Cyan}" VerticalAlignment="Center" />
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="TxtCacheStatus" Style="{StaticResource T.Dim}" Text="缓存 测量中…" />
+                    <TextBlock x:Name="TxtCacheHint" Style="{StaticResource T.Dim}" Margin="0,4,0,0"
+                               TextWrapping="Wrap" Text="" />
                 </StackPanel>
             </Border>
         </Grid>

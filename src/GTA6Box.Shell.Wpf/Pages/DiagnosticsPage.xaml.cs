@@ -31,6 +31,84 @@ public partial class DiagnosticsPage : UserControl
         TreeBinder.Replace(this, "还没有运行记录：启动一次游戏后这里会出现数据。", s.HistoryLine);
         SyncCheckedAt();
         SyncAdvanced();
+        SyncCache();
+    }
+
+    // ── 缓存：自动检测、手动清理 ───────────────────────────────────
+    private bool _measuring;
+
+    /// <summary>先显示上次快照（标「测量中…」），再后台重量一次；主线程不等待。</summary>
+    private void SyncCache()
+    {
+        var cached = CacheReport.LoadCached(Root);
+        if (FindName("TxtCacheStatus") is TextBlock t0) t0.Text = CacheReport.StatusLine(cached);
+        SyncCacheButton();
+        if (_measuring) return;
+
+        _measuring = true;
+        _ = CacheReport.MeasureAsync(Root).ContinueWith(task =>
+        {
+            _measuring = false;
+            if (task.Status != System.Threading.Tasks.TaskStatus.RanToCompletion) return;
+            var snap = task.Result;
+            CacheReport.Save(Root, snap);
+            Dispatcher.Invoke(() =>
+            {
+                if (!IsLoaded) return;
+                if (FindName("TxtCacheStatus") is TextBlock t) t.Text = CacheReport.StatusLine(snap);
+                SyncCacheButton();
+            });
+        });
+    }
+
+    /// <summary>游戏在跑就只显示不可点（禁区：正在读的缓存不能删）。</summary>
+    private void SyncCacheButton()
+    {
+        bool running = CacheReport.IsGameRunning();
+        if (FindName("BtnCacheClean") is Button b) b.IsEnabled = !running;
+        if (FindName("TxtCacheClean") is TextBlock t) t.Text = running ? "运行中不可清理" : "清理";
+        if (FindName("TxtCacheHint") is TextBlock h) h.Text = running ? "游戏运行中，退出后再清理" : "";
+    }
+
+    /// <summary>清理只在用户点按钮 + 弹窗确认后执行；取消则一个文件都不动。</summary>
+    private void OnCacheClean(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+        if (CacheReport.IsGameRunning())
+        {
+            ShellStatus.Note("缓存清理：游戏运行中，退出后再清理");
+            SyncCacheButton();
+            return;
+        }
+
+        var snap = CacheReport.LoadCached(Root) ?? CacheReport.Measure(Root);
+        long before = snap.TotalBytes;
+        long reclaim = snap.ReclaimableBytes;
+
+        ShellDialog.Show(owner, "清理缓存",
+            new (string, string)[]
+            {
+                ("清理前", CacheReport.Human(before)),
+                ("可释放", CacheReport.Human(reclaim)),
+            },
+            $"清理会释放约 {CacheReport.Human(reclaim)}，下次进游戏要重新编译着色器，前 5–12 分钟会更卡。确定清理吗？",
+            new (string, Action?, bool)[]
+            {
+                ("确定清理", () => DoClean(before), false),
+                ("取消", null, true),
+            });
+    }
+
+    private void DoClean(long before)
+    {
+        var r = CacheCleanup.Run(Root, confirmed: true);
+        if (!r.Ran)
+        {
+            ShellStatus.Note("缓存清理未执行：" + (r.Refused ?? "未知原因"));
+            return;
+        }
+        SyncCache();
+        ShellStatus.Note($"已释放 {CacheReport.Human(r.Freed)}（{CacheReport.Human(before)} → {CacheReport.Human(r.AfterBytes)}）");
     }
 
     /// <summary>高级（实验性）：值胶囊显示当前生效值，下面一行写这个档的取舍。</summary>

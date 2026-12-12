@@ -184,6 +184,8 @@ public static class SelfTest
         catch (Exception ex) { fails++; log.Add("[SWAPLOG] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += ShellHeartbeatAssert.Run(log); }
         catch (Exception ex) { fails++; log.Add("[NET] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += CacheAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[CACHE] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += CrashGuardAssert.Run(log); }
         catch (Exception ex) { fails++; log.Add("[UI] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += ManifestWritableAssert.Run(log); }
@@ -1243,6 +1245,117 @@ public static class SelfTest
         bool okMode = iniText.Contains("display_mode = windowed") && bad3.Count == 0;
         log.Add($"[PARAM] display_mode 写入 settings.ini 并回读一致 -> 写入 {w3.Count} 项 未生效 {bad3.Count} 项 {(okMode ? "PASS" : "FAIL")}");
         if (!okMode) fails++;
+
+        // [CACHE] 启动时要确保 DirectStorage 缓存上限存在（引擎默认 256GB 会吃光用户磁盘）。
+        // 两条：原本没有 → 写默认 20；原本已有用户值 → 不覆盖且不丢别的键。
+        var capTmp = Path.Combine(Path.GetTempPath(), "gta6box-selftest-cap-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(capTmp, "data"));
+
+            var r1 = CacheCap.Ensure(capTmp);
+            var after1 = CacheCap.ReadRaw(capTmp);
+            bool ok1 = r1.Ok && r1.Source == "default" && after1 == CacheCap.DefaultGb;
+            log.Add($"[CACHE] 启动时确保 dstorage 上限存在 -> 原本不存在 写入「{after1 ?? "（空）"}」 source={r1.Source} {(ok1 ? "PASS" : "FAIL")}");
+            if (!ok1) fails++;
+
+            // 用户已设 10：必须保持 10，且同文件里别的键不许被抹
+            File.WriteAllText(CacheCap.PathOf(capTmp),
+                "{\"env_LARP_DSTORAGE_CACHE_GB\":\"10\",\"budget\":\"3200\"}");
+            var r2 = CacheCap.Ensure(capTmp);
+            var after2 = CacheCap.ReadRaw(capTmp);
+            bool keptBudget = CacheCap.KeysOf(capTmp).Contains("budget");
+            bool ok2 = r2.Ok && r2.Source == "existing" && after2 == "10" && keptBudget;
+            log.Add($"[CACHE] 用户已设上限不被覆盖 -> 保持「{after2 ?? "（空）"}」 source={r2.Source} budget仍在={keptBudget} {(ok2 ? "PASS" : "FAIL")}");
+            if (!ok2) fails++;
+        }
+        catch (Exception ex)
+        {
+            fails++;
+            log.Add("[CACHE] EXCEPTION " + ex.GetType().Name + " " + ex.Message);
+        }
+        finally { try { Directory.Delete(capTmp, true); } catch { } }
+
+        // [CACHE] 检测不阻塞：MeasureAsync 必须立刻返回，测量在后台上跑
+        {
+            bool nonBlocking;
+            try
+            {
+                using var cts = new System.Threading.CancellationTokenSource();
+                var swCap = System.Diagnostics.Stopwatch.StartNew();
+                var mt = CacheReport.MeasureAsync(root, cts.Token);
+                swCap.Stop();
+                nonBlocking = swCap.ElapsedMilliseconds < 200 && !mt.IsCompleted;
+                cts.Cancel();   // 不等它跑完：真实缓存 39.9 万文件，门禁不该陪着数
+            }
+            catch { nonBlocking = false; }
+            log.Add($"[CACHE] 检测不阻塞 -> MeasureAsync 立即返回且未同步完成={nonBlocking} {(nonBlocking ? "PASS" : "FAIL")}");
+            if (!nonBlocking) fails++;
+        }
+
+        // [CACHE] 清理需确认 / 游戏运行时不可清理 / 清理后回收>0 且有日志
+        var ccTmp = Path.Combine(Path.GetTempPath(), "gta6box-selftest-clean-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var img = Path.Combine(ccTmp, "cache", "larp", "images");
+            Directory.CreateDirectory(img);
+            for (int i = 0; i < 6; i++)
+            {
+                var f = Path.Combine(img, $"larp-image-{i:0000}.dll");
+                File.WriteAllBytes(f, new byte[1024 * (i + 1)]);
+                File.SetLastWriteTime(f, DateTime.Now.AddMinutes(-i));
+            }
+            // 三个版本目录：current=A、prev=B、C 为旧版
+            foreach (var v in new[] { "A", "B", "C" })
+            {
+                var d = Path.Combine(ccTmp, "versions", v);
+                Directory.CreateDirectory(d);
+                File.WriteAllBytes(Path.Combine(d, "x.bin"), new byte[4096]);
+            }
+            File.WriteAllText(Path.Combine(ccTmp, "current.txt"), "A");
+            File.WriteAllText(Path.Combine(ccTmp, "prev.txt"), "B");
+
+            int filesBefore = Directory.GetFiles(img).Length;
+            var r0 = CacheCleanup.Run(ccTmp, confirmed: false);
+            bool untouched = !r0.Ran && Directory.GetFiles(img).Length == filesBefore
+                             && Directory.Exists(Path.Combine(ccTmp, "versions", "C"));
+            log.Add($"[CACHE] 清理需确认 -> 未确认时不执行、文件数不变={untouched} {(untouched ? "PASS" : "FAIL")}");
+            if (!untouched) fails++;
+
+            var r1 = CacheCleanup.Run(ccTmp, confirmed: true);
+            bool cleaned = r1.Ran && r1.Freed > 0
+                           && Directory.GetFiles(img).Length == CacheCleanup.KeepImages
+                           && !Directory.Exists(Path.Combine(ccTmp, "versions", "C"))
+                           && Directory.Exists(Path.Combine(ccTmp, "versions", "A"))
+                           && Directory.Exists(Path.Combine(ccTmp, "versions", "B"));
+            bool logOk = false;
+            try
+            {
+                var lp = Path.Combine(ccTmp, "logs", "cache-clean.log");
+                logOk = File.Exists(lp) && File.ReadAllText(lp).Contains("cache_clean=");
+            }
+            catch { }
+            log.Add($"[CACHE] 清理后回收字节数>0 且日志有据 -> freed={r1.Freed}B 余 {Directory.GetFiles(img).Length} 个镜像 日志={logOk} {(cleaned && logOk ? "PASS" : "FAIL")}");
+            if (!cleaned || !logOk) fails++;
+
+            // 游戏运行时：注入 running 后必须拒绝执行
+            var oldFlag = Environment.GetEnvironmentVariable("GTA6BOX_FAKE_GAME_RUNNING");
+            Environment.SetEnvironmentVariable("GTA6BOX_FAKE_GAME_RUNNING", "1");
+            try
+            {
+                var r2 = CacheCleanup.Run(ccTmp, confirmed: true);
+                bool refused = !r2.Ran && r2.Refused == "游戏运行中" && CacheReport.IsGameRunning();
+                log.Add($"[CACHE] 游戏运行时不可清理 -> 拒绝执行={refused} 原因={r2.Refused ?? "（无）"} {(refused ? "PASS" : "FAIL")}");
+                if (!refused) fails++;
+            }
+            finally { Environment.SetEnvironmentVariable("GTA6BOX_FAKE_GAME_RUNNING", oldFlag); }
+        }
+        catch (Exception ex)
+        {
+            fails++;
+            log.Add("[CACHE] CLEAN EXCEPTION " + ex.GetType().Name + " " + ex.Message);
+        }
+        finally { try { Directory.Delete(ccTmp, true); } catch { } }
 
         SelectAndSettle(win, PageFactory.Performance);
 
