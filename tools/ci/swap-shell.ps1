@@ -1,0 +1,145 @@
+﻿# Swap the shell binary in place (same-name replacement), with backup, startup verification and rollback.
+# This is the exact path every machine walks when the shell is rolled out, so it must not be hand-typed.
+# Log is ASCII only (Notepad on this box reads files as GBK and shows garbage otherwise).
+param(
+    [Parameter(Mandatory = $true)][string]$SourceExe,
+    [string]$InstallRoot = 'D:\GTA6Box',
+    [string]$MainExeName = 'GTA6Box.exe',
+    [string]$Version = '',
+    [string]$ExpectedSha256 = '',
+    [int]$StartupTimeoutSec = 25,
+    [int]$KeepBackups = 2,
+    [int]$BackupMaxAgeDays = 7,
+    [switch]$NoRollback,
+    [switch]$DryRun
+)
+$ErrorActionPreference = 'Stop'
+$logDir = Join-Path $InstallRoot 'logs'
+if (-not $DryRun) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
+$logPath = Join-Path $logDir 'swap-shell.log'
+
+function Say([string]$msg) {
+    $line = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $msg
+    Write-Host $line
+    if (-not $DryRun) { Add-Content -Path $logPath -Value $line -Encoding ASCII }
+}
+
+function Get-Sha([string]$path) { return (Get-FileHash $path -Algorithm SHA256).Hash.ToLower() }
+
+Say ('[swap] source=' + $SourceExe)
+Say ('[swap] install_root=' + $InstallRoot + ' main=' + $MainExeName + ' dry_run=' + [bool]$DryRun)
+
+if (-not (Test-Path $SourceExe)) { Say '[swap] FAIL source_missing'; exit 1 }
+if (-not (Test-Path $InstallRoot)) { Say '[swap] FAIL install_root_missing'; exit 1 }
+$src = Get-Item $SourceExe
+$mainPath = Join-Path $InstallRoot $MainExeName
+if (-not (Test-Path $mainPath)) { Say '[swap] FAIL main_exe_missing'; exit 1 }
+
+# 1) source sanity: PE header + optional sha256 pin
+$fs = [IO.File]::OpenRead($SourceExe)
+try {
+    $hdr = New-Object byte[] 2
+    $null = $fs.Read($hdr, 0, 2)
+} finally { $fs.Dispose() }
+if (-not ($hdr[0] -eq 0x4D -and $hdr[1] -eq 0x5A)) { Say '[swap] FAIL source_not_pe'; exit 1 }
+$srcSha = Get-Sha $SourceExe
+Say ('[swap] source_bytes=' + $src.Length + ' sha256=' + $srcSha)
+if ($ExpectedSha256) {
+    $want = $ExpectedSha256.Trim().ToLower()
+    if ($srcSha -ne $want) { Say ('[swap] FAIL sha256_mismatch want=' + $want); exit 1 }
+    Say '[swap] sha256_pinned=ok'
+}
+
+# 2) stop running shells (never touch the game process)
+$stopNames = @('gta6box-shell-wpf', 'gta6box-shell', [IO.Path]::GetFileNameWithoutExtension($MainExeName))
+foreach ($n in $stopNames) {
+    $procs = @(Get-Process -Name $n -ErrorAction SilentlyContinue)
+    foreach ($p in $procs) {
+        Say ('[swap] stop pid=' + $p.Id + ' name=' + $p.ProcessName)
+        if (-not $DryRun) { try { $p.CloseMainWindow() | Out-Null } catch { } }
+    }
+    if (-not $DryRun -and $procs.Count -gt 0) {
+        Start-Sleep -Seconds 3
+        foreach ($p in $procs) {
+            $still = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+            if ($still) { Say ('[swap] force_kill pid=' + $p.Id); Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+        }
+    }
+}
+
+# 3) backup current main exe (version + timestamp in the name)
+$old = Get-Item $mainPath
+$oldSha = Get-Sha $mainPath
+$backupDir = Join-Path $InstallRoot 'backup'
+if (-not $DryRun) { New-Item -ItemType Directory -Force -Path $backupDir | Out-Null }
+if (-not $Version) { $Version = 'shell' }
+$stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+$backupPath = Join-Path $backupDir ('shell-' + $Version + '-' + $stamp + '.exe')
+Say ('[swap] backup_from=' + $mainPath + ' bytes=' + $old.Length + ' sha256=' + $oldSha)
+Say ('[swap] backup_to=' + $backupPath)
+if (-not $DryRun) { Copy-Item -LiteralPath $mainPath -Destination $backupPath -Force }
+
+# 4) atomic-ish replace: copy next to target, then Move
+$tempNew = $mainPath + '.new'
+Say '[swap] copy_stage'
+if (-not $DryRun) {
+    Copy-Item -LiteralPath $SourceExe -Destination $tempNew -Force
+    Move-Item -LiteralPath $tempNew -Destination $mainPath -Force
+}
+$newSha = ''
+if (-not $DryRun) {
+    $newSha = Get-Sha $mainPath
+    Say ('[swap] installed_bytes=' + (Get-Item $mainPath).Length + ' sha256=' + $newSha)
+    if ($newSha -ne $srcSha) {
+        Say '[swap] FAIL installed_sha_mismatch -> rollback'
+        Copy-Item -LiteralPath $backupPath -Destination $mainPath -Force
+        Say ('[swap] rolled_back sha256=' + (Get-Sha $mainPath))
+        exit 1
+    }
+}
+
+# 5) startup check: process must stay alive for StartupTimeoutSec
+function Test-Startup([string]$exe) {
+    if ($DryRun) { Say '[swap] dry_run skip_startup_check'; return $true }
+    $p = Start-Process -FilePath $exe -WorkingDirectory $InstallRoot -PassThru
+    Say ('[swap] started pid=' + $p.Id + ' wait=' + $StartupTimeoutSec + 's')
+    $deadline = (Get-Date).AddSeconds($StartupTimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 1
+        $p.Refresh()
+        if ($p.HasExited) { Say ('[swap] startup_exited code=' + $p.ExitCode); return $false }
+    }
+    $alive = -not $p.HasExited
+    Say ('[swap] startup_alive=' + $alive + ' pid=' + $p.Id)
+    return $alive
+}
+
+$ok = Test-Startup $mainPath
+if (-not $ok) {
+    if ($NoRollback) { Say '[swap] FAIL startup_failed no_rollback_flag -> left broken'; exit 2 }
+    Say '[swap] rollback_begin'
+    Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($MainExeName)) -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Copy-Item -LiteralPath $backupPath -Destination $mainPath -Force
+    Say ('[swap] rollback_done sha256=' + (Get-Sha $mainPath))
+    $restored = Test-Startup $mainPath
+    Say ('[swap] rollback_startup_alive=' + $restored)
+    exit 2
+}
+
+# 6) backup retention: keep newest N, drop files older than max age
+$all = @(Get-ChildItem $backupDir -File -Filter 'shell-*.exe' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+$cutoff = (Get-Date).AddDays(-$BackupMaxAgeDays)
+$removed = 0
+for ($i = 0; $i -lt $all.Count; $i++) {
+    $f = $all[$i]
+    $tooOld = $f.LastWriteTime -lt $cutoff
+    $overQuota = $i -ge $KeepBackups
+    if ($tooOld -or $overQuota) {
+        Say ('[swap] remove_backup ' + $f.Name + ' age_days=' + [int]((Get-Date) - $f.LastWriteTime).TotalDays)
+        if (-not $DryRun) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+        $removed++
+    }
+}
+Say ('[swap] backups_kept=' + [Math]::Min($KeepBackups, $all.Count) + ' removed=' + $removed)
+Say '[swap] RESULT PASS'
+exit 0

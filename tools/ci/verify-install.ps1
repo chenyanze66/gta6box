@@ -27,6 +27,23 @@ if ($main.Count -eq 0) {
     exit 1
 }
 
+# 主 exe 判据不按体积（旧壳 67MB、WPF self-contained 148MB，体积会变）：认 PE 头 MZ
+function Test-Pe([string]$path) {
+    try {
+        $fs = [IO.File]::OpenRead($path)
+        try {
+            $hdr = New-Object byte[] 2
+            $null = $fs.Read($hdr, 0, 2)
+        } finally { $fs.Dispose() }
+        return ($hdr[0] -eq 0x4D -and $hdr[1] -eq 0x5A)
+    } catch { return $false }
+}
+if (-not (Test-Pe $main[0].FullName)) {
+    Write-Host ('[install] 主 exe 不是有效 PE：' + $main[0].FullName)
+    exit 1
+}
+Write-Host ('[install] 主 exe PE 头有效：' + $MainExe + ' ' + $main[0].Length + ' B')
+
 $extra = @($exes | Where-Object { $_.Name -ne $MainExe })
 if ($extra.Count -gt 0) {
     Write-Host ('[install] 安装根有多余 exe：' + (($extra | ForEach-Object { $_.Name }) -join ', '))
