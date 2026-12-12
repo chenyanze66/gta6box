@@ -117,7 +117,9 @@ function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [sw
         if ($ext -eq '.py') {
             $py = Get-Command python -ErrorAction SilentlyContinue
             if ($py -and -not $quiet) {
-                $null = & python -m py_compile $full 2>&1
+                # 用 ast.parse 而不是 py_compile：py_compile 会往源码树写 __pycache__，检查不该留产物
+                $pyCode = 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf-8").read())'
+                $null = & python -c $pyCode $full 2>&1
                 if ($LASTEXITCODE -ne 0) { [void]$block.Add('Python 语法错误：' + $f) }
             }
         }

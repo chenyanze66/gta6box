@@ -2,7 +2,7 @@
 # This is the exact path every machine walks when the shell is rolled out, so it must not be hand-typed.
 # Log is ASCII only (Notepad on this box reads files as GBK and shows garbage otherwise).
 param(
-    [Parameter(Mandatory = $true)][string]$SourceExe,
+    [string]$SourceExe = '',
     [string]$InstallRoot = 'D:\GTA6Box',
     [string]$MainExeName = 'GTA6Box.exe',
     [string]$Version = '',
@@ -12,9 +12,11 @@ param(
     [int]$BackupMaxAgeDays = 7,
     [switch]$NoRollback,
     [switch]$KeepRunning,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
+if (-not $SelfTest -and -not $SourceExe) { Write-Host '[swap] FAIL source_missing_param (-SourceExe)'; exit 1 }
 $logDir = Join-Path $InstallRoot 'logs'
 if (-not $DryRun) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
 $logPath = Join-Path $logDir 'swap-shell.log'
@@ -26,6 +28,46 @@ function Say([string]$msg) {
 }
 
 function Get-Sha([string]$path) { return (Get-FileHash $path -Algorithm SHA256).Hash.ToLower() }
+
+function Get-State([string]$main) {
+    $backDir = Join-Path $InstallRoot 'backup'
+    $mainItem = Get-Item $main -ErrorAction SilentlyContinue
+    $b = @()
+    if (Test-Path $backDir) {
+        $b = @(Get-ChildItem $backDir -File -Filter 'shell-*.exe' -ErrorAction SilentlyContinue |
+            Sort-Object Name | ForEach-Object { $_.Name + '|' + $_.Length + '|' + $_.LastWriteTimeUtc.Ticks })
+    }
+    $pr = @(Get-Process -Name 'GTA6Box', 'gta6box-shell-wpf', 'gta6box-shell' -ErrorAction SilentlyContinue |
+        Sort-Object Id | ForEach-Object { $_.ProcessName + ':' + $_.Id })
+    return @{
+        main_size  = if ($mainItem) { $mainItem.Length } else { -1 }
+        main_time  = if ($mainItem) { $mainItem.LastWriteTimeUtc.Ticks } else { -1 }
+        main_sha   = if ($mainItem) { (Get-FileHash $main -Algorithm SHA256).Hash } else { '' }
+        backup     = ($b -join ';')
+        processes  = ($pr -join ';')
+    }
+}
+
+if ($SelfTest) {
+    $mainT = Join-Path $InstallRoot $MainExeName
+    if (-not (Test-Path $mainT)) { Write-Host '[selftest] 安装根缺主 exe，无法自测'; exit 1 }
+    $fail = 0
+    $before = Get-State $mainT
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -SourceExe $mainT -InstallRoot $InstallRoot -MainExeName $MainExeName -DryRun -StartupTimeoutSec 1 | Out-Null
+    $dryRc = $LASTEXITCODE
+    $after = Get-State $mainT
+    foreach ($k in @('main_size', 'main_time', 'main_sha', 'backup', 'processes')) {
+        if ($before[$k] -ne $after[$k]) {
+            Write-Host ('[selftest] DryRun 改动了 ' + $k + '：before=' + $before[$k] + ' after=' + $after[$k])
+            $fail++
+        }
+    }
+    Write-Host ('[selftest] dry_run_exit=' + $dryRc + ' main_unchanged=' + ($before.main_sha -eq $after.main_sha) +
+        ' backup_unchanged=' + ($before.backup -eq $after.backup) + ' processes_unchanged=' + ($before.processes -eq $after.processes))
+    if ($fail -eq 0) { Write-Host '[selftest] 通过（5 项零副作用）'; exit 0 }
+    Write-Host ('[selftest] 失败 ' + $fail + ' 项')
+    exit 1
+}
 
 Say ('[swap] source=' + $SourceExe)
 Say ('[swap] install_root=' + $InstallRoot + ' main=' + $MainExeName + ' dry_run=' + [bool]$DryRun)
