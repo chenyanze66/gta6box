@@ -114,8 +114,12 @@ public static class CacheReport
     }
 
     /// <summary>游戏在跑就不许清（正在读的缓存删了可能崩）。可被 GTA6BOX_FAKE_GAME_RUNNING=1 注入，供门禁验证。</summary>
+    /// <summary>测试用：非 null 时代替真实进程探测（门禁里造不出真的游戏进程，但守门分支必须能被验到）。</summary>
+    internal static bool? GameRunningForTest;
+
     public static bool IsGameRunning()
     {
+        if (GameRunningForTest is { } forced) return forced;
         try { return GTA6Box.Client.Core.GameLauncher.IsRunning(); }
         catch { return false; }
     }
