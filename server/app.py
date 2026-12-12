@@ -183,6 +183,7 @@ class ReportIn(BaseModel):
     ram_mb: int | None = None
     duration_s: float | None = None
     os_name: str | None = None
+    shell: str | None = None
 
 
 class BoostIn(BaseModel):
@@ -218,6 +219,11 @@ class DiagIn(BaseModel):
     meta: dict[str, Any] = {}
 
 
+class RebindIn(BaseModel):
+    device_id: str
+    token: str
+    code: str
+
 # ---------------- 客户端接口 ----------------
 
 @app.get("/health")
@@ -248,6 +254,24 @@ async def api_check_code(request: Request):
     result = store.check_code(str(body.get("code") or ""), str(body.get("fingerprint") or ""))
     return result
 
+
+@app.post("/api/rebind")
+def api_rebind(body: RebindIn):
+    """换绑激活码：设备拿自己的旧凭据，把绑定切到一个新的 unused 码。
+
+    旧码保持停用不复活；服务端只做绑定切换，不改停用状态。
+    """
+    _auth(body.device_id, body.token)
+    if not (body.code or "").strip():
+        raise HTTPException(status_code=400, detail="激活码为空")
+    return store.rebind_code(body.device_id, body.code, actor=body.device_id)
+
+
+@app.get("/api/entitlement")
+def api_entitlement(device_id: str, token: str):
+    """按设备查授权状态：客户端重启后靠它判断「激活码是否被停用」。"""
+    _auth(device_id, token)
+    return store.entitlement(device_id)
 
 @app.post("/api/register")
 def api_register(body: RegisterIn):
@@ -308,7 +332,7 @@ def api_report(body: ReportIn):
     _auth(body.device_id, body.token)
     store.report(body.device_id, body.kind, body.version, body.ok, body.detail, body.summary,
                  body.client_ver, body.payload_ver, body.gpu, body.duration_s, body.os_name,
-                 body.cpu, body.ram_mb)
+                 body.cpu, body.ram_mb, body.shell)
     return {"ok": True}
 
 
@@ -353,6 +377,8 @@ def api_overview():
     data["rollout"] = _rollout(m) if m else {"mode": "all", "percent": 100, "allowlist": []}
     data["client"] = _client_info(m) if m else None
     data["revoked"] = m.get("revoked") or []
+    data["shell_split"] = store.shell_split()
+    data["codes"] = store.codes_stats()
     return data
 
 
@@ -524,6 +550,28 @@ def api_rollout(body: RolloutIn, x_admin_token: str | None = Header(default=None
     store.event("rollout", "灰度 " + old["mode"] + "/" + str(old["percent"]) + "% -> "
                 + body.mode + "/" + str(body.percent) + "%")
     return {"ok": True, "rollout": m["rollout"]}
+
+
+@app.post("/api/admin/shell-rollout")
+def api_shell_rollout(body: RolloutIn, x_admin_token: str | None = Header(default=None),
+                      x_session: str | None = Header(default=None)):
+    """壳灰度：写 manifest.client.wpf_rollout，客户端按同一套 sha256 分桶决定是否换 WPF 壳。
+
+    客户端规则：本地开关 GTA6BOX_NEW_UI=1 且服务端分桶命中，才换壳；任一方都能单独关掉。
+    """
+    require_admin(x_admin_token, x_session, "admin")
+    m = _manifest()
+    if m is None:
+        raise HTTPException(status_code=503, detail="还没发布任何版本")
+    c = m.get("client") or {}
+    old = c.get("wpf_rollout") or {"mode": "all", "percent": 0, "allowlist": []}
+    c["wpf_rollout"] = {"mode": body.mode, "percent": max(0, min(100, body.percent)),
+                        "allowlist": body.allowlist}
+    m["client"] = c
+    _manifest_save(m)
+    store.event("shell_rollout", "壳灰度 " + old.get("mode", "?") + "/" + str(old.get("percent", 0))
+                + "% -> " + body.mode + "/" + str(body.percent) + "%")
+    return {"ok": True, "wpf_rollout": c["wpf_rollout"]}
 
 
 @app.post("/api/versions/{version}/revoke")

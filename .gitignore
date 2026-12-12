@@ -57,3 +57,11 @@ reports/
 # 临时
 tmp/
 .dsh/
+
+# 构建与运行产物（out=发布产物 / output=走查截图与报告 / data=运行时数据）
+/out/
+/output/
+/data/
+
+# 签字台账运行期文件（发版前导出快照到 docs/）
+reviews/

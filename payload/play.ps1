@@ -1,4 +1,4 @@
-﻿# GTA6Box 启动脚本（Larp v1.1.8 / 全量替换版）
+﻿# GTA6Box 启动脚本（larp v1.3.0dev / 全量替换版）
 # 客户端只传 -Exe；Series S/X、nv-profile、options.ini 都在这里自动处理。
 param(
     [string]$Exe = '',
@@ -128,6 +128,19 @@ if (Test-Path $ovFile) {
     } catch { $overrides = @{} }
 }
 if ($overrides['budget']) { $budget = [string]$overrides['budget'] }
+
+# 帧率上限覆盖（launch-overrides.json 的顶层键 frame_rate）。
+# 位置说明：必须写在第 226 行 env 注入之前——那里会把 $fpsCap 无条件写进 LARP_FRAME_RATE，
+# 而 env 的优先级高于 settings.ini。改 $fpsCap 才是唯一能穿透的路径；写成 env_LARP_FRAME_RATE
+# 会被第 226 行覆盖回去（这条通道以前是哑的）。
+# 合法值与 settings.ini 自带的声明保持一致：default / 30 / 40 / 60；default = 不限制（沿用 1000）。
+if ($null -ne $overrides['frame_rate']) {
+    $__fr = [string]$overrides['frame_rate']
+    if ($__fr -eq 'default') { $fpsCap = 1000 }
+    elseif ($__fr -in @('30', '40', '60')) { $fpsCap = [int]$__fr }
+    else { Write-Host ('忽略 launch-overrides 的 frame_rate=' + $__fr + '：只接受 default/30/40/60') }
+}
+
 $iniLines = @(
     '; GTA6Box auto-generated (frame cap + stream budget)',
     ('frame_rate = ' + $fpsCap),

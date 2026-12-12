@@ -143,10 +143,10 @@ def _migrate(c: sqlite3.Connection) -> None:
         "devices": {"note": "TEXT", "diag_at": "REAL", "uninstalled_at": "REAL",
                     "app_running": "INTEGER NOT NULL DEFAULT 0", "app_seen": "REAL",
                     "boost": "INTEGER NOT NULL DEFAULT 0", "boost_at": "REAL", "queued_at": "REAL", "last_claim_at": "REAL",
-                    "cpu": "TEXT", "ram_mb": "INTEGER",
+                    "cpu": "TEXT", "ram_mb": "INTEGER", "shell": "TEXT",
                     "extract_phase": "TEXT", "extract_percent": "INTEGER", "extract_file": "TEXT",
                     "extract_at": "REAL"},
-        "reports": {"summary": "TEXT", "gpu": "TEXT", "duration_s": "REAL", "os": "TEXT"},
+        "reports": {"summary": "TEXT", "gpu": "TEXT", "duration_s": "REAL", "os": "TEXT", "shell": "TEXT"},
     }
     for table, cols in wanted.items():
         existing = _columns(c, table)
@@ -238,6 +238,73 @@ def check_code(code: str, fingerprint: str) -> dict:
             return {"state": "bound", "device_id": cr["device_id"], "detail": "已绑定其它机器"}
         return {"state": "unused", "detail": "可用"}
 
+
+def rebind_code(device_id: str, code: str, actor: str = "client") -> dict[str, Any]:
+    """把一台已存在的设备换绑到一个新激活码。
+
+    - 只认 unused 的码：invalid / disabled / bound 一律不绑
+    - 旧码保持原状（不改 disabled、不解绑），换绑不等于复活旧码
+    - 同一设备重复提交同一码视为幂等（state=same）
+    """
+    normalized = (code or "").strip().upper()
+    now = time.time()
+    if not normalized:
+        return {"ok": False, "state": "invalid", "detail": "激活码为空"}
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        dev = c.execute("SELECT id FROM devices WHERE id=?", (device_id,)).fetchone()
+        if not dev:
+            c.execute("ROLLBACK")
+            return {"ok": False, "state": "no_device", "detail": "设备未注册"}
+        cr = c.execute("SELECT * FROM codes WHERE code=?", (normalized,)).fetchone()
+        if not cr:
+            c.execute("ROLLBACK")
+            return {"ok": False, "state": "invalid", "detail": "激活码不存在"}
+        if cr["disabled"]:
+            c.execute("ROLLBACK")
+            return {"ok": False, "state": "disabled", "detail": "激活码已停用"}
+        if cr["device_id"] and cr["device_id"] != device_id:
+            c.execute("ROLLBACK")
+            return {"ok": False, "state": "bound", "detail": "激活码已被其他机器使用"}
+        if cr["device_id"] == device_id:
+            c.execute("COMMIT")
+            return {"ok": True, "state": "same", "detail": "已绑定本机"}
+        old = [r["code"] for r in c.execute(
+            "SELECT code FROM codes WHERE device_id=? AND code<>?", (device_id, normalized))]
+        c.execute("UPDATE codes SET device_id=?, used_at=COALESCE(used_at, ?) WHERE code=?",
+                  (device_id, now, normalized))
+        c.execute("COMMIT")
+    event("rebind", "设备 " + device_id + " 换绑 " + normalized
+          + "（旧码: " + (", ".join(old) or "无") + "）", actor)
+    return {"ok": True, "state": "rebound", "device_id": device_id, "code": normalized,
+            "previous": old}
+
+
+def entitlement(device_id: str) -> dict[str, Any]:
+    """按设备查授权状态（客户端重启后靠它判断是否被停用）。
+
+    state:
+      active    至少有一个未停用的码绑定在本机
+      disabled  绑定在本机的码全部被停用（管理员主动动作）
+      none      本机没有任何码（从未激活）
+    """
+    with db() as c:
+        rows = c.execute("SELECT code, disabled, used_at FROM codes WHERE device_id=? ORDER BY used_at",
+                         (device_id,)).fetchall()
+    if not rows:
+        return {"state": "none", "ever_activated": False, "active_codes": 0,
+                "disabled_codes": 0, "codes": [], "checked_at": int(time.time())}
+    enabled = [r for r in rows if not r["disabled"]]
+    masked = []
+    for r in rows:
+        k = r["code"]
+        masked.append((k[:5] + "-****-****-" + k[-4:]) if len(k) > 9 else k)
+    return {"state": "active" if enabled else "disabled",
+            "ever_activated": True,
+            "active_codes": len(enabled),
+            "disabled_codes": len(rows) - len(enabled),
+            "codes": masked,
+            "checked_at": int(time.time())}
 
 def add_probe(fingerprint: str, gpu: str, vendor: str, cpu: str, ram_mb: int, os_name: str) -> int:
     """探针上报：只记硬件画像，不建设备、不占激活码。"""
@@ -482,11 +549,21 @@ def delete_device(device_id: str, unbind_codes: bool = True) -> dict[str, Any]:
 
 
 def codes_stats() -> dict[str, int]:
+    """激活码统计，两个口径并列（不合并）：
+
+    - used            已用码数：含换绑后仍保留绑定的旧码（审计要看历史上用过哪些码）
+    - active_devices  真正在用多少台：按 device_id 去重
+
+    换过码的机器会出现 used > active_devices，属正常。
+    """
     with db() as c:
         total = c.execute("SELECT COUNT(*) FROM codes").fetchone()[0]
         used = c.execute("SELECT COUNT(*) FROM codes WHERE device_id IS NOT NULL").fetchone()[0]
         disabled = c.execute("SELECT COUNT(*) FROM codes WHERE disabled = 1").fetchone()[0]
-    return {"total": total, "used": used, "free": total - used, "disabled": disabled}
+        active_devices = c.execute(
+            "SELECT COUNT(DISTINCT device_id) FROM codes WHERE device_id IS NOT NULL").fetchone()[0]
+    return {"total": total, "used": used, "active_devices": active_devices,
+            "free": total - used, "disabled": disabled}
 
 
 def code_unbind(code: str) -> bool:
@@ -782,19 +859,20 @@ def report(device_id: str, kind: str, version: str | None, ok: bool, detail: str
            summary: str | None = None, client_ver: str | None = None,
            payload_ver: str | None = None, gpu: str | None = None,
            duration_s: float | None = None, os_name: str | None = None,
-           cpu: str | None = None, ram_mb: int | None = None) -> None:
+           cpu: str | None = None, ram_mb: int | None = None,
+           shell: str | None = None) -> None:
     now = time.time()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         c.execute("INSERT INTO reports (device, kind, version, ok, detail, summary, created_at, "
-                  "gpu, duration_s, os) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  "gpu, duration_s, os, shell) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                   (device_id, kind, version, 1 if ok else 0, detail, summary, now,
-                   gpu, duration_s, os_name))
+                   gpu, duration_s, os_name, shell))
         c.execute("UPDATE devices SET last_seen=?, "
                   "client_ver=COALESCE(?,client_ver), payload_ver=COALESCE(?,payload_ver), "
                   "gpu=COALESCE(NULLIF(?,''),gpu), cpu=COALESCE(NULLIF(?,''),cpu), "
-                  "ram_mb=COALESCE(NULLIF(?,0),ram_mb) WHERE id=?",
-                  (now, client_ver, payload_ver, gpu or "", cpu or "", ram_mb or 0, device_id))
+                  "ram_mb=COALESCE(NULLIF(?,0),ram_mb), shell=COALESCE(NULLIF(?,''),shell) WHERE id=?",
+                  (now, client_ver, payload_ver, gpu or "", cpu or "", ram_mb or 0, shell or "", device_id))
         if kind == "uninstalled":
             c.execute("UPDATE devices SET uninstalled_at=? WHERE id=?", (now, device_id))
         if ok and kind == "applied" and version:
@@ -1138,6 +1216,13 @@ def purge_reports(cutoff: float) -> int:
         c.execute("COMMIT")
     return int(n)
 
+
+def shell_split() -> dict[str, int]:
+    """灰度看板：统计每台设备实际在跑哪种壳（winforms / wpf / 未知）。"""
+    with db() as c:
+        rows = c.execute("SELECT COALESCE(NULLIF(shell,''),'(未知)') AS s, COUNT(*) AS n "
+                         "FROM devices GROUP BY 1").fetchall()
+    return {r["s"]: r["n"] for r in rows}
 
 def versions_counts() -> dict[str, int]:
     with db() as c:

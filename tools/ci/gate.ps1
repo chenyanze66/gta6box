@@ -35,6 +35,24 @@ function Invoke-GatePush([string[]]$Refs) {
 
 if ($Promote) {
     if (-not $ConfirmRelease) { Write-Host '发布合并必须人工确认：加 -ConfirmRelease'; Pop-Location; exit 2 }
+    # 发版同样要有 +2，且校验对象必须明确：test 头必须是 gate 产生的 merge，
+    # 取它的第二父（被合入的来源提交）校验报告与签字——不靠回溯猜，也不校验 merge 自身。
+    Write-Host '=== 发版前 +2 复核（版本维护） ==='
+    $testSha = (git rev-parse test 2>$null).Trim()
+    $tParents = @((git rev-list --parents -n 1 $testSha 2>$null) -split '\s+' | Where-Object { $_ })
+    if ($tParents.Count -lt 3) {
+        Write-Host '[gate] test 头不是 merge 提交：发版只接受经 gate 合入的 test（历史遗留请先归并）'
+        Pop-Location
+        exit 5
+    }
+    Write-Host ('[gate] 发版校验对象：test 第二父 ' + $tParents[2].Substring(0, 7))
+    & (Join-Path $Repo 'tools\ci\sign.ps1') -Repo $Repo -Check -Head $tParents[2]
+    $promoteSignRc = $LASTEXITCODE
+    if ($promoteSignRc -ne 0) {
+        Write-Host ('[gate] 发版复核未通过（退出码 ' + $promoteSignRc + '），不推进 release')
+        Pop-Location
+        exit 5
+    }
     git checkout release
     git merge --no-ff test -m ('release: 合入 test（' + (Get-Date -Format 'yyyy-MM-dd HH:mm') + '）')
     if ($Push) { Invoke-GatePush @('release') }
@@ -62,17 +80,17 @@ if ($aheadCount -eq 0) {
 }
 Write-Host ('[gate] 待合入 ' + $aheadCount + ' 个提交：' + $From + ' → ' + $To)
 
-Write-Host '=== 1/3 构建 ==='
+Write-Host '=== 1/4 构建 ==='
 & (Join-Path $Repo 'tools\ci\build.ps1') -Repo $Repo
 if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 构建失败，终止'; Pop-Location; exit 1 }
 
 $env:GTA6_BUILD_RESULT = '通过（0 错误）'
-Write-Host '=== 2/3 冒烟 ==='
+Write-Host '=== 2/4 冒烟 ==='
 & (Join-Path $Repo 'tools\ci\smoke.ps1') -Repo $Repo
 if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 冒烟失败，终止'; Pop-Location; exit 1 }
 
 $env:GTA6_SMOKE_RESULT = '通过'
-Write-Host '=== 3/3 AI 复检 ==='
+Write-Host '=== 3/4 AI 复检 ==='
 # 评审方向：要合入的是 $From 相对 $To 的新提交，所以 diff 用 $To...$From。
 # 不要改成 From→To：那样在 dev 领先时差异为空，评审会假通过。
 $reviewArgs = @{ Repo = $Repo; Base = $To; Head = $From; Scope = $Scope; Policy = $Policy }
@@ -85,10 +103,70 @@ $rc = $LASTEXITCODE
 if ($rc -eq 3) { Write-Host '[gate] AI 复检不通过（P1/P2），不合并'; Pop-Location; exit 3 }
 if ($rc -eq 4) { Write-Host '[gate] AI 复检不可用，不合并'; Pop-Location; exit 4 }
 
+# 第四道：版本维护 +2 复核。AI 报告必须与本次 head SHA 绑定且 P1=P2=0，否则不放行。
+Write-Host '=== 4/4 +2 复核（版本维护） ==='
+if ($env:GTA6_CI_SKIP_REVIEW -eq '1') {
+    Write-Host '[gate] 演练模式：跳过 +2 复核（正式合并必须去掉 GTA6_CI_SKIP_REVIEW）'
+} else {
+    # 逐提交校验：区间里每个提交都必须有干净报告 + 2 签字，只查 HEAD 等于前面几个提交没人看
+    $commits = @(git rev-list ($To + '..' + $From) 2>$null)
+    Write-Host ('[gate] 区间内 ' + $commits.Count + ' 个提交，逐个校验报告与签字')
+    $bad = @()
+    foreach ($cm in $commits) {
+        $shortCm = $cm.Substring(0, 7)
+        & (Join-Path $Repo 'tools\ci\sign.ps1') -Repo $Repo -Check -Head $cm | Out-Null
+        $rcCm = $LASTEXITCODE
+        if ($rcCm -ne 0) { $bad += ($shortCm + '(rc=' + $rcCm + ')') } else { Write-Host ('  ' + $shortCm + ' OK') }
+    }
+    if ($bad.Count -gt 0) {
+        Write-Host ('[gate] 以下提交缺干净报告或 +2 签字：' + ($bad -join ', '))
+        Write-Host '[gate] rc=5 缺签字 / 6 P1P2 未清 / 7 缺报告（分批报告见 reports/ai-review/batches）'
+        Pop-Location
+        exit 5
+    }
+    Write-Host '[gate] 区间内每个提交都有干净报告与 +2 签字'
+}
+
 if ($NoMerge) { Write-Host '[gate] 检查全部通过（未合并）'; Pop-Location; exit 0 }
 
+# 推送前自证：演练开关不许产物；本机钩子必须与模板一致（钩子不被 git 跟踪，缺了就等于没保护）
+if ($Push) {
+    if ($env:GTA6_CI_SKIP_REVIEW -eq '1') {
+        Write-Host '[gate] GTA6_CI_SKIP_REVIEW=1 的演练结果禁止推送（-Push 需真实评审）'
+        Pop-Location
+        exit 9
+    }
+    $hookPath = Join-Path $Repo '.git\hooks\pre-push'
+    $hookTpl = Join-Path $Repo 'tools\ci\pre-push'
+    if (-not (Test-Path $hookPath)) {
+        Write-Host '[gate] 缺 .git/hooks/pre-push，拒绝推送（Copy-Item tools\ci\pre-push .git\hooks\pre-push）'
+        Pop-Location
+        exit 8
+    }
+    if ((Test-Path $hookTpl) -and ((Get-Content $hookPath -Raw) -replace "`r`n", "`n") -ne ((Get-Content $hookTpl -Raw) -replace "`r`n", "`n")) {
+        Write-Host '[gate] .git/hooks/pre-push 与 tools\ci\pre-push 不一致，拒绝推送（先重装模板）'
+        Pop-Location
+        exit 8
+    }
+}
+
+# 合并前工作区必须干净：脏工作区会让 checkout 失败，而旧版本没检查返回码，会假报「已合并」
+$dirtyNow = @(git status --porcelain)
+if ($dirtyNow.Count -gt 0) {
+    Write-Host ('[gate] 工作区有未提交改动，拒绝合并（先提交或清理）：' + ($dirtyNow -join '; '))
+    Pop-Location
+    exit 6
+}
 git checkout $To
+if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 切到目标分支失败，未合并'; Pop-Location; exit 6 }
 git merge --no-ff $From -m ('merge: ' + $From + ' → ' + $To + '（流水线+AI复检通过 ' + (Get-Date -Format 'yyyy-MM-dd HH:mm') + '）')
+if ($LASTEXITCODE -ne 0) {
+    Write-Host '[gate] 合并失败（冲突或脏工作区），已回退到源分支，未推送'
+    git merge --abort 2>$null | Out-Null
+    git checkout $From 2>$null | Out-Null
+    Pop-Location
+    exit 6
+}
 if ($Push) { Invoke-GatePush @($To) }
 Pop-Location
 Write-Host ('[gate] 已合并 ' + $From + ' → ' + $To)
