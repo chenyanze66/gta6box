@@ -38,6 +38,10 @@ function Split-Z([string]$raw) {
 }
 
 function Get-FileList([string]$repoPath, [switch]$onlyStaged, [switch]$includeWorktree) {
+    # git 的 autocrlf 提示走 stderr，脚本 $ErrorActionPreference=Stop 会把它当异常，这里局部放开
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
     $out = New-Object System.Collections.ArrayList
     $staged = Split-Z ((& git -C $repoPath -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR -z 2>$null) | Out-String)
     foreach ($f in $staged) { [void]$out.Add($f) }
@@ -50,6 +54,7 @@ function Get-FileList([string]$repoPath, [switch]$onlyStaged, [switch]$includeWo
         foreach ($f in $mod) { [void]$out.Add($f) }
     }
     return @($out | Sort-Object -Unique)
+    } finally { $ErrorActionPreference = $prevEap }
 }
 
 function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [switch]$releaseCheck, [switch]$quiet, [hashtable]$visualMap = $null) {
@@ -75,8 +80,11 @@ function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [sw
             continue
         }
         $ext = [IO.Path]::GetExtension($f).ToLower()
-        # 视觉资源不看文本白名单，先于文本检查执行
-        if ($VisualExt -contains $ext) {
+        # 视觉资源不看文本白名单，先于文本检查执行。
+        # 只查会进源码树的资产：output/dist/tmp/reports/logs/data 是运行产物，不参与视觉确认；
+        # 删除文件不在待提交清单里（diff 过滤 D），因此删除未入库资产天然放行。
+        $fNorm = ($f -replace '\\', '/')
+        if (($VisualExt -contains $ext) -and ($fNorm -notmatch '^(output|dist|tmp|reports|logs|data|node_modules)/')) {
             $vsha = (Get-FileHash $full -Algorithm SHA256).Hash.Substring(0, 16).ToLower()
             if (-not ($visualMap -and $visualMap.ContainsKey($vsha))) {
                 [void]$block.Add('视觉资源未登记 ui 确认：' + $f + '（sha256前16=' + $vsha + '）→ 先登记到 ' + $VisualLedgerRel)
