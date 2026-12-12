@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using GTA6Box.Client.App;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
@@ -10,6 +10,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // 换码自测：**必须在任何 WinForms 初始化之前**返回——晚一步就会起窗口/托盘，
+        // 门禁里绝不允许弹窗（老板的原话：「不要再打开客户端到前台影响我打游戏」）。
+        for (int i = 0; i < args.Length; i++)
+            if (args[i] == "--rebind-selftest" && i + 1 < args.Length)
+                return RebindSelftest.Run(args[i + 1]);
+
         try { Console.OutputEncoding = Encoding.UTF8; } catch { }
         var opts = Parse(args);
         var root = Get(opts, "root") ?? Shell.DefaultRoot();
@@ -105,6 +111,7 @@ internal static class Program
         {
             try { Shell.Log(launchRoot, "未处理异常: " + e.ExceptionObject); } catch { }
         };
+
         // 没激活就只显示激活窗口，别的什么都不给
         // 启动先清缓存：旧版本的半截下载、解压临时目录、过旧的版本目录
         try

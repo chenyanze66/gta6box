@@ -73,10 +73,11 @@ public sealed class ParamEditor
         new("upscaler_mode", "超分模式", new[] { "native", "quality", "balanced", "performance", "ultra performance" }, "performance", true, null),
         new("frame_generation", "帧生成倍数", new[] { "off", "2x", "3x", "4x" }, "2x", true, null),
         new("resolution", "分辨率", new[] { "1920x1080", "2560x1440", "1664x936", "1280x720" }, "1920x1080", false, "由档位推导"),
-        // 帧率上限：合法值只有 default/30/40/60（settings.ini 自带说明），120 不是合法值。
-        // ⚠ play.ps1:226 无条件注入 env 且位置在 overrides 的 env_* 循环之后 —— 这条通道现在是哑的，
-        //   写了会被立刻改回 1000，界面必须如实标「需更新运行环境后生效」。
-        new("frame_rate", "帧率上限", new[] { "default", "30", "60" }, "default", true, null, "env_LARP_FRAME_RATE"),
+        // 帧率上限：本期**不上线也不给调**（老板裁定）。合法值只有 default/30/40/60，
+        // 且 play.ps1:226 无条件注入 env 会把写入改回 1000 —— 通道是哑的。
+        // 这里保留定义只作契约记录，Editable=false：它绝不能出现在「查看差异」里被写。
+        // 将来放开走能力探测（读 versions\<v>\play.ps1 是否含 $overrides['frame_rate']），不按版本号。
+        new("frame_rate", "帧率上限", new[] { "default", "30", "60" }, "default", false, "本期不上线，运行环境更新后可调"),
         // 显示模式：落 settings.ini 的 display_mode，值 windowed / borderless；play.ps1 不碰这个键
         new("display_mode", "显示模式", new[] { "borderless", "windowed" }, "borderless", true, null),
     };
@@ -246,6 +247,33 @@ public sealed class ParamEditor
             bad.Add(("写入", "—", ex.GetType().Name));
         }
         return (written, bad);
+    }
+
+    /// <summary>
+    /// 只用于「把非法值归一」的写：绕过 Editable 闸（帧率本期不上线，所以是只读），
+    /// 但同样走 ini 通道 + 回读逐键比对。合法值一律不许调用本方法。
+    /// </summary>
+    public bool NormalizeInvalid(string key, string value)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_ini)!);
+            SnapshotBeforeWrite();
+            var lines = File.Exists(_ini) ? File.ReadAllLines(_ini).ToList() : new List<string>();
+            var idx = lines.FindIndex(l => Regex.IsMatch(l, "^" + Regex.Escape(key) + @"\s*="));
+            var newLine = key + " = " + value;
+            if (idx >= 0) lines[idx] = newLine; else lines.Add(newLine);
+            File.WriteAllLines(_ini, lines);          // UTF-8 无 BOM，与其它写入同一通道
+            var back = ReadBack(key);
+            if (string.Equals(back, value, StringComparison.OrdinalIgnoreCase))
+            {
+                Actual[key] = value;
+                Draft[key] = value;
+                return true;
+            }
+            return false;
+        }
+        catch { return false; }
     }
 
     private string ReadBack(string key)

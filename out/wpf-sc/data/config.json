@@ -1,0 +1,8 @@
+{
+  "Server": "https://chuanpiao.ltd/gta6",
+  "GameDir": null,
+  "ArchiveDir": null,
+  "AutoStart": true,
+  "PayloadDir": "D:\\Apps\\GTA6Box\\out\\wpf-sc\\versions\\current",
+  "LaunchScript": "play.ps1"
+}

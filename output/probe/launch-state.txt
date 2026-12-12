@@ -1,0 +1,1 @@
+page=启动台 size=1280x760 doc=0 clip=0 rows=0 expect=0 tableH=0 rowH=0 detail= assert=linksBottom=712 cardContentBottom=713 btn=20/20/20/unnamed0 fake=0 linkPass=True tabs=1/0 igap=105@卡[启动前体检]底部空：还没有运行记录， 之后 autocheck=enter=22:39:05.632 done=22:39:05.702 cost=70ms

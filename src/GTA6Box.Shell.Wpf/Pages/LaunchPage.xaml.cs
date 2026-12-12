@@ -382,6 +382,8 @@ public partial class LaunchPage : UserControl
         if (btn is not null) btn.IsEnabled = false;
 
         int fileIssues = 0, wrote = 0, badKeys = 0, cleaned = 0;
+        var changes = new List<string>();
+        var fileDetails = new List<string>();
         try
         {
             // 1/5 校验文件
@@ -392,6 +394,14 @@ public partial class LaunchPage : UserControl
                 {
                     var chk = await Task.Run(() => ManifestCheck.Run(Root));
                     fileIssues = chk.Bad;
+                    // 「N 处不一致」必须说清是哪些文件（原来是"有东西不对你自己猜"）
+                    fileDetails.AddRange(chk.Missing.Take(5).Select(m => "缺 " + m));
+                    fileDetails.AddRange(chk.SizeBad.Take(5));
+                    fileDetails.AddRange(chk.HashBad.Take(5).Select(h => "内容不一致 " + h));
+                    // 「N 处不一致」必须能看见是哪些文件（原来是"有东西不对你自己猜"）
+                    fileDetails.AddRange(chk.Missing.Select(m => "缺 " + m));
+                    fileDetails.AddRange(chk.SizeBad.Take(5));
+                    fileDetails.AddRange(chk.HashBad.Take(5).Select(h => "内容不一致 " + h));
                 }
                 catch { }
             }
@@ -399,9 +409,10 @@ public partial class LaunchPage : UserControl
             // 2/5 套推荐画质（按本机档位，不再手写一串猜的值）
             Step(2);
             {
-                var (w, bad) = await Task.Run(() => ApplyRecommended());
+                var (w, bad, chg) = await Task.Run(() => ApplyRecommended());
                 wrote = w;
                 badKeys = bad;
+                changes.AddRange(chg);
             }
 
             // 3/5 按需清缓存（本机有预编译记录才清，没记录不动）
@@ -432,10 +443,13 @@ public partial class LaunchPage : UserControl
         var rows = new List<(string, string)>
         {
             ("文件校验", fileIssues == 0 ? "一致" : fileIssues + " 处不一致"),
-            ("画质参数", wrote == 0 ? "未改动" : $"写入 {wrote} 项" + (badKeys > 0 ? $"，{badKeys} 项未生效" : "，回读一致")),
-            ("缓存", cleaned > 0 ? $"已清理 {cleaned} 个文件" : "不需要清理"),
-            ("体检", _lastOptimizeSummary),
         };
+        foreach (var d in fileDetails.Take(5)) rows.Add(("　" + d, ""));
+        rows.Add(("画质参数", wrote == 0 ? "未改动" : $"实际改动 {wrote} 项" + (badKeys > 0 ? $"，{badKeys} 项未生效" : "，回读一致")));
+        // 逐项差异：改了什么、从什么变的，用户必须看得见（3× 被改成 2× 不许瞒着）
+        foreach (var c in changes.Take(6)) rows.Add(("　" + c, ""));
+        rows.Add(("缓存", cleaned > 0 ? $"已清理 {cleaned} 个文件" : "不需要清理"));
+        rows.Add(("体检", _lastOptimizeSummary));
         ShellDialog.Show(owner, "优化完成", rows,
             badKeys == 0 && fileIssues == 0
                 ? "已经按你的显卡和屏幕调好了。现在可以启动游戏。"
@@ -473,16 +487,76 @@ public partial class LaunchPage : UserControl
         try { Dispatcher.Invoke(new Action(() => { }), System.Windows.Threading.DispatcherPriority.Render); } catch { }
     }
 
-    /// <summary>按本机档位套推荐画质，写盘并回读。</summary>
-    private (int Wrote, int Bad) ApplyRecommended()
+    /// <summary>
+    /// 套推荐画质：**只写引擎枚举，绝不写界面中文**。
+    /// 上一版这里写的是 `"无边框窗口"`，把中文按 GBK 落进 settings.ini，引擎当未知值忽略
+    /// （G5 抓到的 P0：用户以为设成了无边框，其实无效）。只写"确实要变"的键，
+    /// 计数来自回读结果，不来自"我打算写几项"。
+    /// </summary>
+    private (int Wrote, int Bad, List<string> Changes) ApplyRecommended()
+        => OptimizeDryRun ? (0, 0, new List<string>()) : ApplyRecommendedIn(Root);
+
+    /// <summary>读 ini 的原始值（不过白名单过滤）；读不到返回空。</summary>
+    private static string ReadIniRaw(string iniPath, string key)
     {
-        if (OptimizeDryRun) return (6, 0);
-        var ed = new ParamEditor(Root);
-        string[] keys = { "texture_quality", "upscaler_mode", "frame_generation", "resolution", "frame_rate", "display_mode" };
-        string[] recommend = { "medium", "performance", "2x", "1920x1080", "不限", "无边框窗口" };
-        for (int i = 0; i < keys.Length; i++) ed.Draft[keys[i]] = recommend[i];
-        var (w, bad) = ed.WriteAndReadBack(keys);
-        return (w.Count, bad.Count);
+        try
+        {
+            if (!File.Exists(iniPath)) return "";
+            foreach (var l in File.ReadAllLines(iniPath))
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(l, @"^\s*" + key + @"\s*=\s*(.+)$");
+                if (m.Success) return m.Groups[1].Value.Trim();
+            }
+        }
+        catch { }
+        return "";
+    }
+
+    /// <summary>门禁可调：对指定安装根跑一次"套推荐画质"，返回逐项差异（中文"旧 → 新"）。</summary>
+    public static (int Wrote, int Bad, List<string> Changes) ApplyRecommendedIn(string root)
+    {
+        var changes = new List<string>();
+        var ed = new ParamEditor(root);
+        var recommend = new (string Key, string Value)[]
+        {
+            ("texture_quality", "medium"),
+            ("upscaler_mode", "performance"),
+            ("frame_generation", "2x"),
+            ("display_mode", "borderless"),   // 引擎枚举；写中文就是 P0
+        };
+
+        foreach (var (key, value) in recommend)
+        {
+            var old = ed.Actual[key];
+            if (old == value) continue;           // 已经就是要的值：不写、不报
+            ed.Draft[key] = value;
+            var name = ParamEditor.Defs.FirstOrDefault(d => d.Key == key)?.Name ?? key;
+            changes.Add($"{name}：{ParamEditor.Label(key, old)} → {ParamEditor.Label(key, value)}");
+        }
+
+        var keys = recommend.Select(r => r.Key).Where(k => ed.Draft[k] != ed.Actual[k]).ToArray();
+        var (w, bad) = keys.Length == 0 ? (new List<string>(), new List<(string Name, string Actual, string Reason)>()) : ed.WriteAndReadBack(keys);
+
+        // 帧率：**只归一非法值**，合法值(default/30/40/60)一个都不碰——用户没让动他的合法设置。
+        // 注意：必须读 ini 的**原始值**，不能读 ed.Actual——EffectiveValues 会把白名单外的值过滤成默认，
+        // 那样 1000 这种脏值根本看不见（第一版就是这么漏的）。
+        int wrote = w.Count;
+        var frDef = ParamEditor.Defs.FirstOrDefault(d => d.Key == "frame_rate");
+        var frRaw = ReadIniRaw(ParamEditor.RealIniPath(root), "frame_rate");
+        if (frDef is not null && frRaw.Length > 0 && !frDef.Values.Contains(frRaw))
+        {
+            if (ed.NormalizeInvalid("frame_rate", "default"))
+            {
+                wrote++;
+                changes.Add($"帧率上限：{frRaw}（非法值）→ 默认");
+            }
+            else
+            {
+                bad.Add(("帧率上限", frRaw, "归一后回读不一致"));
+            }
+        }
+
+        return (wrote, bad.Count, changes);
     }
 
     /// <summary>有预编译缓存才清；没有就返回 0，不弹「没什么可清」这种噪音。</summary>

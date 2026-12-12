@@ -195,6 +195,11 @@ public partial class ResourcesPage : UserControl
         var owner = Window.GetWindow(this);
         switch (name)
         {
+            // 运行环境不完整（D-03）：一键优化在启动台，这里切过去并把话说清楚，不做空动作
+            case "一键优化":
+                ShellStatus.Note("一键优化：已切到启动台，点那里的大按钮开始");
+                ActionRequestedNav?.Invoke(NavTarget.Launch);
+                break;
             case "换目录": OnPickDir(sender, e); break;
             case "查看版本": HealthActions.ShowVersion(owner, Root); break;
             case "建议更新": HealthActions.ShowDriverUpdate(owner, _gpuTitle); break;

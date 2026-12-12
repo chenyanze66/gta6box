@@ -1,0 +1,1 @@
+page=输入 size=1080x680 doc=0 clip=0 rows=0 expect=0 tableH=0 rowH=0 detail= assert=没找到链接行 btn=9/9/9/unnamed0 fake=0 linkPass=False tabs=1/0 igap=38@接上手柄后重启一次本 → 手柄键位 autocheck=enter=00:00:00.000 done=— cost=—ms

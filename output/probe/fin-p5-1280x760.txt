@@ -1,0 +1,1 @@
+page=我的 size=1280x760 doc=0 clip=0 rows=0 expect=0 tableH=0 rowH=0 detail= assert=没找到链接行 btn=10/10/10/unnamed0 fake=0 linkPass=False tabs=1/0 igap=46@只显示本机已装版本， → 本机环境 autocheck=enter=00:00:00.000 done=— cost=—ms

@@ -1,0 +1,1 @@
+page=启动台 size=1280x760 doc=0 clip=0 rows=0 expect=0 tableH=0 rowH=0 detail= assert=linksBottom=712 cardContentBottom=713 btn=20/20/20/unnamed0 fake=0 linkPass=True tabs=1/0 igap=105@卡[启动前体检]底部空：还没有运行记录， 之后 launchBtn=True launch=Idle compat=「larp 1.1.8」 tabtag=「运行环境包 2026.12.11.0547　·　运行环境 larp 1.1.8」 mineTag=「」 buildTag=「」 autocheck=enter=22:43:02.483 done=22:43:02.547 cost=63ms

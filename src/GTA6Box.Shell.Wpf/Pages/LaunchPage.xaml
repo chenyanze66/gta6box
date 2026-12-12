@@ -137,7 +137,12 @@
                 <Grid Grid.Row="0" Margin="0,0,0,8" MinHeight="36">
                     <TextBlock Text="启动前体检" Style="{StaticResource T.Title}" VerticalAlignment="Center" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <TextBlock Text="前三项阻断 · 后三项建议" Style="{StaticResource T.Dim}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <!-- 定稿：卡头是**图例**（各用状态色），不是内部规则文字（"前三项阻断·后三项建议"已下线） -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="✓ 通过" Style="{StaticResource T.Dim}" Foreground="{StaticResource B.Cyan}" Margin="0,0,10,0" />
+                        <TextBlock Text="！ 建议处理" Style="{StaticResource T.Dim}" Foreground="{StaticResource B.Warn}" Margin="0,0,10,0" />
+                        <TextBlock Text="✗ 阻断" Style="{StaticResource T.Dim}" Foreground="{StaticResource B.Block}" />
+                    </StackPanel>
                         <TextBlock x:Name="VtCheckedAt" Text="上次自检 —" Style="{StaticResource T.Dim}" VerticalAlignment="Center" Margin="0,0,12,0" />
                         <Button x:Name="BtnRecheck" Width="120" Height="36" Style="{StaticResource Btn.MainGhost}"
                                 AutomationProperties.Name="重新自检" AutomationProperties.AutomationId="btn-recheck" Click="OnRecheck">

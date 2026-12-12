@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -26,12 +26,27 @@ public static class ManifestCheck
 
     private const int HashSample = 12;
 
+    /// <summary>
+    /// 用户/游戏可写的配置文件：大小会随运行变化，**不参与完整性比对**。
+    /// 清单记的是打包时大小，游戏跑一次就改了（options.ini 里就有 frame_rate），
+    /// 那个"不一致"永远存在，用户只会以为文件坏了并反复点修复（G5 报的 P1）。
+    /// 白名单只这几类；核心文件（larp.exe / xinput1_4.dll / mods 里的 asi、dll）依然逐个比。
+    /// </summary>
+    private static bool IsWritableConfig(string rel)
+    {
+        var name = System.IO.Path.GetFileName(rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        return name.Equals("options.ini", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("settings.ini", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("launch-overrides.json", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static Result Run(string root)
     {
         var sw = Stopwatch.StartNew();
         var missing = new List<string>();
         var sizeBad = new List<string>();
         var hashBad = new List<string>();
+        int skippedWritable = 0;
         try
         {
             var installRoot = RuntimeSetup.InstallRoot(root);
@@ -55,6 +70,11 @@ public static class ManifestCheck
                 if (path.Length == 0) continue;
 
                 var full = Path.Combine(installRoot, path.Replace('/', Path.DirectorySeparatorChar));
+                // 用户/游戏可写的配置文件**不参与大小与哈希比对**：清单记的是打包时的大小，
+                // 游戏跑一次就会改（options.ini 里就有 frame_rate），这个"不一致"永远存在，
+                // 用户看到只会以为文件坏了并反复点修复、永远修不掉（G5 报的 P1）。
+                if (IsWritableConfig(path)) { skippedWritable++; continue; }
+
                 if (!File.Exists(full)) { missing.Add(path); continue; }
                 var actual = new FileInfo(full).Length;
                 if (size >= 0 && actual != size) { sizeBad.Add(path + "（清单 " + size + "B / 实际 " + actual + "B）"); continue; }

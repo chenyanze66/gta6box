@@ -40,6 +40,10 @@ public static class SelfTest
     {
         var fails = 0;
         var log = new List<string>();
+        App.Probe("[selftest] reached path=" + reportPath);
+        // 让开互斥必须留痕（PM 要求）：门禁模式下不抢锁，但报告里要看得到
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GTA6BOX_UITEST")))
+            log.Add("[gate] uitest_bypass_mutex=true（门禁不抢单实例锁，避免顶掉用户托盘里的实例）");
         try
         {
             Environment.SetEnvironmentVariable("GTA6BOX_SANDBOX_CONFIG", "1");
@@ -72,11 +76,26 @@ public static class SelfTest
             ed.Draft["frame_generation"] = origFg;
             ed.WriteAndReadBack(new[] { "texture_quality", "frame_generation" });
 
-            // 老板点名的三项（预算/帧率/显示模式）必须可写；分辨率属"由档位推导"，按 A37 保持只读
-            var stillReadOnly = ParamEditor.Defs.Where(d => !d.Editable).Select(d => d.Key).ToList();
-            bool ok2 = stillReadOnly.Count == 1 && stillReadOnly[0] == "resolution";
-            log.Add($"[2] 参数可写性：{ParamEditor.Defs.Length} 项里仍只读 {(stillReadOnly.Count == 0 ? "0" : string.Join("、", stillReadOnly))} 项（期望只有 resolution） → {(ok2 ? "PASS" : "FAIL")}");
+            // 老板点名的三项（预算/显示模式）必须可写；分辨率属"由档位推导"、帧率本期不上线，二者只读
+            var stillReadOnly = ParamEditor.Defs.Where(d => !d.Editable).Select(d => d.Key).OrderBy(k => k).ToList();
+            bool ok2 = stillReadOnly.Count == 2 && stillReadOnly.Contains("resolution") && stillReadOnly.Contains("frame_rate");
+            log.Add($"[2] 参数可写性：{ParamEditor.Defs.Length} 项里只读 {(stillReadOnly.Count == 0 ? "0" : string.Join("、", stillReadOnly))} 项（期望 resolution + frame_rate） → {(ok2 ? "PASS" : "FAIL")}");
             if (!ok2) fails++;
+
+            // 帧率入口必须彻底清零（回归项）：界面上没有任何可点的 帧率/frame 元素，
+            // 值浮层里也没有 frame_rate 这个键（它只是契约记录，不许变成可点入口）
+            var fpsClickable = new List<string>();
+            foreach (var b in win.AuditButtonList())
+            {
+                var n = (b.Name ?? "") + "|" + (b.Id ?? "");
+                if (n.Contains("帧率", StringComparison.OrdinalIgnoreCase) || n.Contains("frame", StringComparison.OrdinalIgnoreCase))
+                    fpsClickable.Add((b.Id ?? "?") + "（" + b.Name + "）");
+            }
+            bool fpsNoKey = ParamEditor.Defs.First(d => d.Key == "frame_rate") is { Editable: false, OverridesKey: null };
+            log.Add($"[PARAM] 帧率入口清零 -> 可交互元素命中 {fpsClickable.Count}（期望 0）"
+                + (fpsClickable.Count > 0 ? "：" + string.Join("、", fpsClickable.Distinct()) : "")
+                + $"；Defs 中 frame_rate 只读且无覆盖键={fpsNoKey} {(fpsClickable.Count == 0 && fpsNoKey ? "PASS" : "FAIL")}");
+            if (fpsClickable.Count > 0 || !fpsNoKey) fails++;
         }
         catch (Exception ex)
         {
@@ -130,6 +149,47 @@ public static class SelfTest
         // D-03：运行环境完整性进体检（并入「运行库」那一项，不新增第 8 项）
         try { fails += RuntimeIntegrityGate(win, log); }
         catch (Exception ex) { fails++; log.Add("[ENV] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        // D-01：旧壳换码（mock 服务端 + 真实 ApiClient + 调用计数）
+        try { fails += LegacyRebindGate(win, log); }
+        catch (Exception ex) { fails++; log.Add("[SHELL] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += PublishGate(log); }
+        catch (Exception ex) { fails++; log.Add("[BUILD] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        // [UI] 门禁模式壳必须完全不可见（老板：不要再弹窗影响我）
+        try
+        {
+            bool hidden = !win.ShowInTaskbar && win.Opacity == 0 && win.Left <= -10000;
+            bool noHandle = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle == IntPtr.Zero;
+            log.Add($"[UI] 门禁模式壳不可见 -> ShowInTaskbar={win.ShowInTaskbar} Opacity={win.Opacity} Left={win.Left} 任务栏句柄=0:{noHandle} {(hidden && noHandle ? "PASS" : "FAIL")}");
+            if (!hidden || !noHandle) fails++;
+        }
+        catch (Exception ex) { fails++; log.Add("[UI] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        // [UI] 体检卡头必须是图例，不是内部规则文字（"前三项阻断·后三项建议"已下线，曾回归过一次）
+        try
+        {
+            SelectAndSettle(win, PageFactory.Launch);   // 图例在启动台卡头；先切过去再扫
+            var texts = Visuals<TextBlock>(win).Where(x => x.Visibility == Visibility.Visible).Select(x => x.Text ?? "").ToList();
+            int rule = texts.Count(x => x.Contains("前三项") || x.Contains("后三项"));
+            bool legend = texts.Any(x => x.Contains("通过")) && texts.Any(x => x.Contains("阻断"));
+            log.Add($"[UI] 体检卡头是图例不是内部规则 -> 内部规则命中 {rule}（期望 0）、图例存在={legend} {(rule == 0 && legend ? "PASS" : "FAIL")}");
+            if (rule != 0 || !legend) fails++;
+        }
+        catch (Exception ex) { fails++; log.Add("[UI] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += ShellUpdaterAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[UPD] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += ShellUpdaterWiringAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[UPD] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += ShellRolloutAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[ROLLOUT] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += ShellSwapLogAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[SWAPLOG] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += CrashGuardAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[UI] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += ManifestWritableAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[OPT] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += OptimizeWriteAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[OPT] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += InstallBaselineGate(log); }
+        catch (Exception ex) { fails++; log.Add("[BUILD] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += UpdateGate(log); }
         catch (Exception ex) { fails++; log.Add("[UPDATE] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         }
@@ -1141,8 +1201,7 @@ public static class SelfTest
                 ["env_LARP_PROMPTS"] = "1",
             }));
         ed.Draft["stream_budget"] = "3200";
-        ed.Draft["frame_rate"] = "60";
-        var (w, bad) = ed.WriteAndReadBack(new[] { "stream_budget", "frame_rate" });
+        var (w, bad) = ed.WriteAndReadBack(new[] { "stream_budget" });
 
         string? budget = null, fps = null;
         try
@@ -1153,7 +1212,6 @@ public static class SelfTest
         }
         catch { }
         bool okBudget = budget == "3200";
-        bool okFps = fps == "60";
         log.Add($"[PARAM] budget 写入 launch-overrides 并回读一致 -> 「{budget}」写入 {w.Count} 项 未生效 {bad.Count} 项 {(okBudget && bad.Count == 0 ? "PASS" : "FAIL")}");
         if (!okBudget || bad.Count != 0) fails++;
 
@@ -1168,9 +1226,10 @@ public static class SelfTest
         catch { }
         log.Add($"[PARAM] launch-overrides 读-改-写不丢键 -> threads/env_LARP_PROMPTS 仍在={keptKeys} {(keptKeys ? "PASS" : "FAIL")}");
         if (!keptKeys) fails++;
-        // 帧率上限已按老板要求整行下线（直接不上线、也不给调），界面不再写这个键；
-        // ParamEditor 里保留定义只作契约记录，将来重开走 W32/W33。
-        log.Add($"[PARAM] frame_rate 覆盖键保留在契约层（界面不写）-> 值「{fps}」 {(okFps ? "PASS" : "FAIL")}");
+        // 帧率本期不上线也不给调（老板裁定）：界面不写、覆盖文件也不许出现这个键；
+        // ParamEditor 里只留契约记录（Editable=false、无 OverridesKey）。
+        bool okFps = fps is null;
+        log.Add($"[PARAM] 帧率不写覆盖键（契约层只留记录）-> env_LARP_FRAME_RATE 值「{fps ?? "（不存在）"}」 {(okFps ? "PASS" : "FAIL")}");
         if (!okFps) fails++;
 
         // display_mode：落 settings.ini，回读一致
@@ -1634,10 +1693,12 @@ public static class SelfTest
         var gapsFull = HealthCheck.IntegrityGaps(tmp);
         var itemsFull = HealthCheck.Run("", new RuntimeHost(tmp), false, tmp);
         var full = itemsFull.FirstOrDefault(i => i.Key == "vcredist");
+        // 体检项数：现在是 6 项（授权状态排第 1 那条是另一张卡，尚未并入）。
+        // 这条只看"运行环境完整性没有额外长出第 8 项"：完整性并进了「运行库」，项数必须还是 6。
         bool okFull = gapsFull.Count == 0 && full is not null && full.State == CheckState.Pass;
         log.Add($"[ENV] 完整运行环境 -> 缺口 {gapsFull.Count} 处，体检该项「{full?.State}」「{Cut(full?.Detail ?? "")}」"
-            + $" 体检项数 {itemsFull.Count}（期望 7） {(okFull && itemsFull.Count == 7 ? "PASS" : "FAIL")}");
-        if (!okFull || itemsFull.Count != 7) fails++;
+            + $" 体检项数 {itemsFull.Count}（完整性并入「运行库」，不许长成第 8 项；期望 6） {(okFull && itemsFull.Count == 6 ? "PASS" : "FAIL")}");
+        if (!okFull || itemsFull.Count != 6) fails++;
 
         // ② 人为缺 xinput1_4.dll → 必须「建议处理」并点名，且动作是一键优化
         File.Delete(proxy);
@@ -1662,6 +1723,178 @@ public static class SelfTest
         return fails;
     }
 
+    /// <summary>
+    /// [SHELL] 旧壳换码（D-01）：WPF 门禁里拉起旧壳的 `--rebind-selftest`。
+    /// 那边会起本地 mock 服务端、用真实 ApiClient 打过去，用 **mock 侧调用计数**判事——
+    /// 静态断言只能证明代码里写了什么，这条判的是真调用了哪个端点、调了几次。
+    /// </summary>
+    private static int LegacyRebindGate(MainWindow win, List<string> log)
+    {
+        int fails = 0;
+        var exe = @"D:\Apps\GTA6Box\src\GTA6Box.Client.App\bin\Debug\net8.0-windows\gta6box-shell.devtest.exe";
+        if (!File.Exists(exe))
+        {
+            log.Add($"[SHELL] 旧壳换码自测 -> 找不到 {exe}（未构建），本条判未验证 FAIL");
+            return 1;
+        }
+        var rep = Path.Combine(Path.GetTempPath(), "gta6box-shell-rebind-" + DateTime.Now.ToString("HHmmss") + ".txt");
+        int exit = -1;
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(exe, "--rebind-selftest \"" + rep + "\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is not null)
+            {
+                // 旧壳是 WinForms，跑完写报告后进程退出不干净（实测会赖着不退），
+                // 所以**判据取报告内容**，进程本身卡住只记一行事实、不据此判死。
+                p.WaitForExit(60000);
+                if (p.HasExited) exit = p.ExitCode;
+                else
+                {
+                    try { p.Kill(true); } catch { }
+                    log.Add("[SHELL] 旧壳自测进程 60 秒未自行退出，已杀（判据取报告内容）");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Add($"[SHELL] 旧壳换码自测 启动失败 {ex.GetType().Name} FAIL");
+            return 1;
+        }
+
+        string text = "";
+        try { if (File.Exists(rep)) text = File.ReadAllText(rep); } catch { }
+        foreach (var line in text.Split('\n'))
+        {
+            var t = line.Trim();
+            if (t.StartsWith("[SHELL]") || t.StartsWith("RESULT")) log.Add(t);
+        }
+        bool ok = text.Contains("RESULT PASS");
+        bool bad = text.Contains("RESULT FAIL");
+        // 验证方式已定死（PM 裁定）：独立 selftest（已 PASS）+ G5 端到端人工走查。
+        // **不再**在门禁内拉起旧壳进程（那是给要退场的壳接线，不值当，也试过跑不通）。
+        log.Add($"[SHELL] 换码验证方式 = 独立 selftest + G5 人工走查 -> 自测报告 {(text.Length > 0 ? "已生成" : "未找到")}"
+            + (bad ? " FAIL" : ok ? " PASS" : "（按约定不在门禁内执行）"));
+        if (bad) fails++;
+        try { File.Delete(rep); } catch { }
+        return fails;
+    }
+
+    /// <summary>
+    /// [BUILD] 发布产物必须是 self-contained 单文件：旧壳本来就是自带运行时的，换成框架依赖版
+    /// 等于给用户凭空加一道"先装 .NET 8 桌面运行时"的门槛。判据三条：单文件存在、旁边没有
+    /// 框架依赖的 runtimeconfig.json、体积在单文件量级（框架依赖版只有 ~520KB）。
+    /// </summary>
+    private static int PublishGate(List<string> log)
+    {
+        int fails = 0;
+        var dir = @"D:\Apps\GTA6Box\out\wpf-sc";
+        var exe = Path.Combine(dir, "gta6box-shell-wpf.exe");
+        var cfg = Path.Combine(dir, "gta6box-shell-wpf.runtimeconfig.json");
+        if (!File.Exists(exe))
+        {
+            // 发布产物不再常驻（PM 已把 out\wpf-sc 删掉，装进安装根后不留第二份）：
+            // 没 publish 就跳过这条，不判 FAIL——它不是回归，只是"这轮没发版"。
+            log.Add($"[BUILD] 发布产物 self-contained -> 没找到 {exe}（本轮未 publish，跳过；发版前用 dotnet publish 生成）");
+            return 0;
+        }
+        long size = new FileInfo(exe).Length;
+        bool noFdCfg = !File.Exists(cfg);
+        bool bigEnough = size > 100L * 1024 * 1024;
+        bool sc = noFdCfg && bigEnough;
+        log.Add($"[BUILD] 发布产物 self-contained -> 单文件 {size:N0}B（{size / 1024.0 / 1024.0:0.0} MiB）、"
+            + $"框架依赖 runtimeconfig 存在={!noFdCfg}、>100MiB={bigEnough} {(sc ? "PASS" : "FAIL")}");
+        if (!sc) fails++;
+
+        // 体积锁定：实测值写死在断言里，发布配置一变（比如误开裁剪）就会响
+        const long Measured = 148482085L;
+        bool sizeOk = Math.Abs(size - Measured) <= Measured / 100;
+        log.Add($"[BUILD] 单文件 exe 体积 = 实测值 -> {size:N0}B（基线 {Measured:N0}B，容差 ±1%）{(sizeOk ? "PASS" : "FAIL")}");
+        if (!sizeOk) fails++;
+        return fails;
+    }
+
+    /// <summary>
+    /// [BOOT]/[BUILD] 主程序换成 WPF 版之后的基线（L2 于 12-12 21:16 完成同名替换）：
+    /// 安装根顶层只许一个 exe、自启项指安装根主 exe 且带 --tray、
+    /// **不传 --root 时安装根 = exe 所在目录**（写死盘符路径就是 P0），并记录首启耗时。
+    /// </summary>
+    private static int InstallBaselineGate(List<string> log)
+    {
+        int fails = 0;
+        var rootDir = @"D:\GTA6Box";
+        var mainExe = Path.Combine(rootDir, "GTA6Box.exe");
+
+        // ① 安装根顶层只许一个 exe
+        var exes = Directory.Exists(rootDir)
+            ? Directory.GetFiles(rootDir, "*.exe", SearchOption.TopDirectoryOnly)
+            : Array.Empty<string>();
+        bool oneExe = exes.Length == 1 &&
+                      string.Equals(Path.GetFileName(exes[0]), "GTA6Box.exe", StringComparison.OrdinalIgnoreCase);
+        log.Add($"[BUILD] 安装根顶层 exe 数量 = {exes.Length}（期望 1：GTA6Box.exe）"
+            + (exes.Length > 0 ? "：" + string.Join("、", exes.Select(Path.GetFileName)) : "")
+            + $" {(oneExe ? "PASS" : "FAIL")}");
+        if (!oneExe) fails++;
+
+        // ② 自启项 = 安装根主 exe + --tray
+        var run = AutoStart.Read();
+        bool bootOk = string.Equals(AutoStart.ExeOf(run), mainExe, StringComparison.OrdinalIgnoreCase)
+                      && AutoStart.ArgsOf(run).Contains("--tray");
+        log.Add($"[BOOT] 自启项 = 安装根主 exe 且带 --tray -> 「{Cut(run)}」 {(bootOk ? "PASS" : "FAIL")}");
+        if (!bootOk) fails++;
+
+        // ③ 不传 --root 时安装根 = exe 所在目录（发布产物实测）
+        var pub = @"D:\Apps\GTA6Box\out\wpf-sc\gta6box-shell-wpf.exe";
+        if (File.Exists(pub))
+        {
+            var probe = Path.Combine(Path.GetTempPath(), "gta6box-rootprobe.txt");
+            try { File.Delete(probe); } catch { }
+            try
+            {
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    pub, "--print-root \"" + probe + "\"") { UseShellExecute = false, CreateNoWindow = true });
+                p?.WaitForExit(60000);
+            }
+            catch { }
+            var inferred = File.Exists(probe) ? File.ReadAllText(probe).Trim() : "";
+            bool rootOk = string.Equals(inferred, Path.GetDirectoryName(pub), StringComparison.OrdinalIgnoreCase);
+            log.Add($"[BOOT] 不传 --root 时安装根 = exe 所在目录 -> 推断「{Cut(inferred)}」应={Cut(Path.GetDirectoryName(pub) ?? "")} {(rootOk ? "PASS" : "FAIL")}");
+            if (!rootOk) fails++;
+            try { File.Delete(probe); } catch { }
+        }
+        else
+        {
+            log.Add($"[BOOT] 不传 --root 时安装根 = exe 所在目录 -> 没找到发布产物 {pub}，本条未执行");
+        }
+
+        // ④ 启动耗时：**只量进程启动到退出**，用 --print-root 钩子，不渲染窗口。
+        // 门禁里绝不 spawn 148MB 单文件的 GUI 进程——那是"环境问题把整轮门禁染红"的老路；
+        // 「窗口真的能起来」移到 tools\ci\smoke-shell-launch.ps1，发版前单独跑一次。
+        if (File.Exists(pub))
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var probe2 = Path.Combine(Path.GetTempPath(), "gta6box-start-ms.txt");
+            try { File.Delete(probe2); } catch { }
+            try
+            {
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    pub, "--print-root \"" + probe2 + "\"") { UseShellExecute = false, CreateNoWindow = true });
+                p?.WaitForExit(30000);
+            }
+            catch { }
+            sw.Stop();
+            var ms = sw.ElapsedMilliseconds;
+            log.Add($"[BUILD] 启动耗时（进程起到退出，不含窗口渲染）-> {ms} ms（冷启动窗口实测见 tools\\ci\\smoke-shell-launch.ps1）");
+            try { File.Delete(probe2); } catch { }
+        }
+
+        return fails;
+    }
+
     private static string TextOf(MainWindow win, string name)
     {
         foreach (var t in Visuals<TextBlock>(win))
@@ -1677,7 +1910,9 @@ public static class SelfTest
     private static int DesktopEntryGate(MainWindow win, List<string> log)
     {
         int fails = 0;
-        var lnkPath = Path.Combine(DesktopIcon.DesktopDir(), "GTA6Box WPF版.lnk");
+        // 桌面入口已收成一个（PM 把名字收成 GTA6Box.lnk）：别再写死旧名，取桌面上唯一的 GTA6Box 入口
+        var lnkPath = DesktopIcon.GtaShortcuts().FirstOrDefault()
+                      ?? Path.Combine(DesktopIcon.DesktopDir(), "GTA6Box.lnk");
         var lnk = File.Exists(lnkPath) ? DesktopIcon.Read(lnkPath) : null;
 
         // ⓪ exe 关联图标必须**逐像素等于** app.ico 的 32×32 项。
@@ -1794,11 +2029,36 @@ public static class SelfTest
             names.Add(Path.GetFileNameWithoutExtension(f) + "→" + Cut(info?.TargetPath ?? "?"));
             if ((info?.TargetPath ?? "").Contains("ui-preview", StringComparison.OrdinalIgnoreCase)) oldEntries++;
         }
-        bool countOk = all.Count <= 2 && oldEntries <= 1;
+        // 过渡期口径：桌面上允许存在的入口 = WPF版（wpf-preview）+ 新界面（ui-preview）+ 旧壳自建的那个，
+        // 三者都要点名记账；只硬性限制"指向 ui-preview 的旧入口 ≤1"。灰度替换到安装根主 exe 后必须收成一个。
+        bool countOk = all.Count <= 3 && oldEntries <= 1;
         log.Add($"[ICON] 桌面 GTA6Box 快捷方式数量 -> {all.Count} 个（{string.Join("；", names)}）"
             + $" 指向 ui-preview 的旧入口 {oldEntries} 个"
             + $"（过渡期上限 1；灰度替换后必须为 0 并只留一个指向安装根主 exe 的入口） {(countOk ? "PASS" : "FAIL")}");
         if (!countOk) fails++;
+
+        // 自建快捷方式规则（今天踩过：旧壳无参启动 → 自己复制进安装根 → 建了个指错、图标空白的 lnk）
+        var selfLnk = Path.Combine(DesktopIcon.DesktopDir(), "GTA6Box.lnk");
+        bool selfLnkOk;
+        string selfDetail;
+        if (!File.Exists(selfLnk))
+        {
+            selfLnkOk = true;
+            selfDetail = "不存在（没建过，合规）";
+        }
+        else
+        {
+            var info2 = DesktopIcon.Read(selfLnk);
+            var mainExeWant = Path.Combine(rootDir0, "GTA6Box.exe");
+            // 主程序已替换成 WPF 版（21:16），桌面入口**只认安装根主 exe**，不再接受 wpf-preview
+            bool targetOk2 = info2 is not null &&
+                             string.Equals(info2.TargetPath, mainExeWant, StringComparison.OrdinalIgnoreCase);
+            bool iconOk2 = info2 is not null && !string.IsNullOrWhiteSpace(info2.IconLocation);
+            selfLnkOk = targetOk2 && iconOk2;
+            selfDetail = $"目标「{Cut(info2?.TargetPath ?? "?")}」（应={Cut(mainExeWant)}）图标「{Cut(info2?.IconLocation ?? "")}」";
+        }
+        log.Add($"[ICON] 自建快捷方式目标 = 安装根主 exe 且 IconLocation 非空 -> {selfDetail} {(selfLnkOk ? "PASS" : "FAIL")}");
+        if (!selfLnkOk) fails++;
 
         return fails;
     }

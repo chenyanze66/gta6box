@@ -43,10 +43,18 @@ public sealed class ApiClient : IDisposable
     public static int RamMb;
 
     private readonly HttpClient _http;
+
+    /// <summary>
+    /// 测试专用：非空时所有 ApiClient 都指向这个 base（本地 mock）。
+    /// 只给自测用，生产路径永远走 AppConfig 里的服务端地址。
+    /// </summary>
+    public static string? BaseOverride { get; set; }
     private readonly string _base;
 
     public ApiClient(string baseUrl, TimeSpan? timeout = null)
     {
+        // 门禁用：把 base 指到本地 mock（随机空闲端口），绝不改线上地址、绝不写死。
+        baseUrl = BaseOverride ?? baseUrl;
         _base = baseUrl.TrimEnd('/');
         _http = new HttpClient { Timeout = timeout ?? TimeSpan.FromSeconds(90) };
     }
