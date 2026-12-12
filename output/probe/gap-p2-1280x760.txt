@@ -1,0 +1,1 @@
+page=性能 size=1280x760 doc=0 clip=0 rows=7 expect=7 tableH=428 rowH=61 detail= assert=没找到链接行 btn=20/20/20/unnamed0 fake=0 linkPass=False tabs=1/0 igap=186@— → 上次运行没有留下帧数 autocheck=enter=00:00:00.000 done=— cost=—ms

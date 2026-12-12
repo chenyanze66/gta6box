@@ -1,0 +1,204 @@
+<UserControl x:Class="GTA6Box.Shell.Wpf.Pages.PerformancePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="12" />
+            <RowDefinition Height="*" /><RowDefinition Height="12" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 结论条 -->
+        <Border Grid.Row="0" Height="40" CornerRadius="{StaticResource R.Panel}" Background="{StaticResource G.Headline}"
+                BorderBrush="{StaticResource B.Stroke}" BorderThickness="1" Padding="16,0">
+
+    <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="本机推荐" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+<TextBlock x:Name="TxtTier" Text="—" Style="{StaticResource T.Body}" Margin="10,0,0,0" VerticalAlignment="Center" />
+                    
+                    <TextBlock x:Name="SumRes" Text="1920×1080" Style="{StaticResource T.Body}" Margin="18,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="SumUp" Text="超分 性能 540p" Style="{StaticResource T.Body}" Margin="18,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="SumTex" Text="纹理 中" Style="{StaticResource T.Body}" Margin="18,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="SumFg" Text="帧生成 2×" Style="{StaticResource T.Body}" Margin="18,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock Text="服务端覆盖 0 项 ›" Style="{StaticResource T.Dim}" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <Button x:Name="BtnRecommend" Style="{StaticResource Btn.PillMain}" Padding="14,0"
+                            AutomationProperties.Name="套用推荐值" AutomationProperties.AutomationId="btn-recommend" Click="OnRecommend">
+                        <TextBlock Text="套用推荐值" Foreground="White" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="0.96*" /><ColumnDefinition Width="18" /><ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左：参数表 -->
+            <Border Grid.Column="0" CornerRadius="{StaticResource R.Panel}" Background="{StaticResource B.CardGrad}"
+                    BorderBrush="{StaticResource B.Stroke}" BorderThickness="1" Padding="16,10,16,10">
+
+    <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <TextBlock Text="画质与性能" Style="{StaticResource T.Body}" VerticalAlignment="Center" />
+                        <TextBlock Text="改值只进草稿 · 分辨率随档位推导" Style="{StaticResource T.Dim}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <!-- 卡内页签与卡头同一行：原来独占一行，和下面的表头叠成「三行表头」 -->
+                        <StackPanel x:Name="InnerTabs" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><TextBlock Text="参数" Foreground="{StaticResource B.Pink}" Style="{StaticResource T.Sub}" Margin="0,0,18,0" /><TextBlock Text="着色器" Style="{StaticResource T.Dim}" /></StackPanel>
+                    </Grid>
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="0.78*" /><ColumnDefinition Width="0.95*" /><ColumnDefinition Width="1.7*" /></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="参数" Style="{StaticResource T.Dim}" Margin="0,0,0,4" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="当前值" Style="{StaticResource T.Dim}" Margin="0,0,0,4" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Text="影响" Style="{StaticResource T.Dim}" Margin="0,0,0,4" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="流式加载预算" Style="{StaticResource T.Sub}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"><Button x:Name="VtBudgetBtn" Height="28" Padding="12,0" Style="{StaticResource Btn.Pill}" AutomationProperties.Name="流式加载预算" AutomationProperties.AutomationId="pill-budget" Click="OnPill"><TextBlock x:Name="VtBudget" Text="2800 ▾" Style="{StaticResource T.Sub}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="180" /></Button></StackPanel>
+                        <TextBlock x:Name="Imp1" Grid.Row="1" Grid.Column="2" Text="由启动器生成 · 服务端覆盖，工具内不可改（F10 可调）。" Style="{StaticResource T.Dim}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,6,0" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="纹理品质" Style="{StaticResource T.Sub}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Row="2" Grid.Column="1" x:Name="Vt0" Style="{StaticResource Btn.Pill}" Margin="0,0,12,0" AutomationProperties.Name="纹理品质" AutomationProperties.AutomationId="pill-texture" Click="OnPill"><TextBlock x:Name="Vt0Text" Text="中 ▾" Style="{StaticResource T.Sub}" VerticalAlignment="Center" /></Button>
+                        <TextBlock x:Name="Imp2" Grid.Row="2" Grid.Column="2" Text="8GB 及以上限「中」，选「高」必爆显存，需重进世界生效。" Style="{StaticResource T.Dim}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,6,0" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="超分模式" Style="{StaticResource T.Sub}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Row="3" Grid.Column="1" x:Name="Vt1" Style="{StaticResource Btn.Pill}" Margin="0,0,12,0" AutomationProperties.Name="超分模式" AutomationProperties.AutomationId="pill-upscaler" Click="OnPill"><TextBlock x:Name="Vt1Text" Text="性能 ▾" Style="{StaticResource T.Sub}" VerticalAlignment="Center" /></Button>
+                        <TextBlock x:Name="Imp3" Grid.Row="3" Grid.Column="2" Text="按显卡能力选后，不按厂商。1080p 输出对应内部 960×540。" Style="{StaticResource T.Dim}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,6,0" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="帧生成倍数" Style="{StaticResource T.Sub}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Row="4" Grid.Column="1" x:Name="Vt2" Style="{StaticResource Btn.Pill}" Margin="0,0,12,0" AutomationProperties.Name="帧生成倍数" AutomationProperties.AutomationId="pill-framegen" Click="OnPill"><TextBlock x:Name="Vt2Text" Text="2× ▾" Style="{StaticResource T.Sub}" VerticalAlignment="Center" /></Button>
+                        <TextBlock x:Name="Imp4" Grid.Row="4" Grid.Column="2" Text="开 3 倍会嫌显存（实测 90% 占用）并锁死帧率。" Style="{StaticResource T.Dim}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,6,0" />
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="分辨率" Style="{StaticResource T.Sub}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Border Grid.Row="5" Grid.Column="1" Height="28" CornerRadius="{StaticResource R.Pill}" Background="{StaticResource B.Card}" BorderBrush="{StaticResource B.SoftLine}" BorderThickness="1" Padding="12,0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0"><TextBlock x:Name="Vt3Text" Text="1920×1080" Style="{StaticResource T.Sub}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="160" /></Border>
+                        <TextBlock x:Name="Imp5" Grid.Row="5" Grid.Column="2" Text="由档位推导，8GB 及以下封顶 1080p，16:10 屏按同比例给出。" Style="{StaticResource T.Dim}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,6,0" />
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="显示模式" Style="{StaticResource T.Sub}" VerticalAlignment="Center" TextWrapping="Wrap" />
+<Button Grid.Row="6" Grid.Column="1" x:Name="Vt5" Height="28" Padding="12,0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource Btn.Pill}" AutomationProperties.Name="显示模式" AutomationProperties.AutomationId="pill-displaymode" Click="OnPill"><TextBlock x:Name="Vt5Text" Text="无边框全屏 ▾" Style="{StaticResource T.Sub}" VerticalAlignment="Center" /></Button>
+                        <TextBlock x:Name="Imp6" Grid.Row="6" Grid.Column="2" Text="画面越界或掉分辨率时先切这里。" Style="{StaticResource T.Dim}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,6,0" />
+                    </Grid>
+                    <!-- 预期帧数已由右卡「本档预期原生帧 / 呈现帧」承载，这里不再重复 -->
+                </Grid>
+            </Border>
+
+            <!-- 右：实测 -->
+            <Border Grid.Column="2" CornerRadius="{StaticResource R.Panel}" Background="{StaticResource B.CardGrad}"
+                    BorderBrush="{StaticResource B.Stroke}" BorderThickness="1" Padding="16,10,16,10">
+
+    <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <Grid Grid.Row="0">
+                        <TextBlock Text="实测" Style="{StaticResource T.Body}" />
+                        <TextBlock Text="上次运行 —" Style="{StaticResource T.Dim}" Margin="48,0,0,0" />
+                    </Grid>
+                    <Grid Grid.Row="1" Margin="0,10,0,10">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0"><TextBlock Text="平均帧" Style="{StaticResource T.Dim}" />
+                            <TextBlock Text="—" Foreground="{StaticResource B.Cyan}" FontSize="22" /></StackPanel>
+                        <StackPanel Grid.Column="1"><TextBlock Text="1% low" Style="{StaticResource T.Dim}" />
+                            <TextBlock Text="—" Foreground="{StaticResource B.Pink}" FontSize="22" /></StackPanel>
+                        <StackPanel Grid.Column="2"><TextBlock Text="显存峰值" Style="{StaticResource T.Dim}" />
+                            <TextBlock Text="—" Foreground="{StaticResource B.Cyan}" FontSize="22" /></StackPanel>
+                    </Grid>
+                    <Border Grid.Row="2" Height="150" CornerRadius="{StaticResource R.Panel}" Background="{StaticResource B.Bg}" BorderBrush="{StaticResource B.Stroke}" BorderThickness="1">
+
+    <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <!-- 波形区头：图名 + 采样状态（空态也要说清这里是什么） -->
+                            <Grid Grid.Row="0" Margin="12,8,12,0">
+                                <TextBlock Text="帧率曲线" Style="{StaticResource T.Dim}" />
+                                <TextBlock Text="无采样数据" Style="{StaticResource T.Dim}" HorizontalAlignment="Right" />
+                            </Grid>
+                            <Grid Grid.Row="1">
+                                <Line Style="{StaticResource DividerLine}" X1="0" Y1="0.5" X2="1" Y2="0.5" Stretch="Fill" Stroke="{StaticResource B.SoftLine}" StrokeThickness="2" VerticalAlignment="Center" />
+                                <TextBlock Text="上次运行没有留下帧数据，进游戏一次后这里会画出曲线" Style="{StaticResource T.Dim}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0" />
+                            </Grid>
+                            <!-- 时间轴刻度：没有采样也画出来，标出横轴范围 -->
+                            <Grid Grid.Row="2" Margin="12,0,12,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="0s" Style="{StaticResource T.Dim}" HorizontalAlignment="Left" />
+                                <TextBlock Grid.Column="1" Text="15s" Style="{StaticResource T.Dim}" HorizontalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Text="30s" Style="{StaticResource T.Dim}" HorizontalAlignment="Center" />
+                                <TextBlock Grid.Column="3" Text="45s" Style="{StaticResource T.Dim}" HorizontalAlignment="Center" />
+                                <TextBlock Grid.Column="4" Text="60s" Style="{StaticResource T.Dim}" HorizontalAlignment="Right" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+                    <!-- 空态也要把该有的读数占位摆出来（没有采样就是 —，不编数） -->
+                    <Border Grid.Row="3" Margin="0,8,0,0" CornerRadius="{StaticResource R.Panel}" Background="{StaticResource B.CardHover}"
+                            BorderBrush="{StaticResource B.SoftLine}" BorderThickness="1" Padding="12,6">
+                        <Grid x:Name="PadRows">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="32" /><RowDefinition Height="32" />
+                                <RowDefinition Height="32" /><RowDefinition Height="32" />
+                                <RowDefinition Height="32" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="本档预期原生帧" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="30–45" Foreground="{StaticResource B.Cyan}" Style="{StaticResource T.Sub}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="本档预期呈现帧" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="55–90" Foreground="{StaticResource B.Cyan}" Style="{StaticResource T.Sub}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="掉帧窗口" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="0 处" Foreground="{StaticResource B.Cyan}" Style="{StaticResource T.Sub}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="采样帧数" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Text="0 帧" Foreground="{StaticResource B.Cyan}" Style="{StaticResource T.Sub}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="上次采样" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="4" Grid.Column="1" Text="还没有记录" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <Grid Grid.Row="4" Margin="0,8,0,0">
+                        <TextBlock Text="实测帧率 · 虚线为掉帧窗口" Style="{StaticResource T.Dim}" />
+                        <TextBlock Text="近 60 秒" Style="{StaticResource T.Dim}" HorizontalAlignment="Right" />
+                    </Grid>
+                    <Border x:Name="ShaderBar" Grid.Row="5" Height="34" CornerRadius="{StaticResource R.Badge}" Background="{StaticResource B.CardHover}"
+                            BorderBrush="{StaticResource B.SoftLine}" BorderThickness="1" Padding="12,0" Margin="0,10,0,0">
+
+    <Grid><TextBlock Text="着色器缓存" Style="{StaticResource T.Dim}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="VtShaderCache" Text="无本机预编译记录 · 更新不自动清理" Style="{StaticResource T.Dim}" Margin="72,0,0,0" VerticalAlignment="Center" />
+                            <Button x:Name="BtnCleanCache" Style="{StaticResource Btn.Link}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    AutomationProperties.Name="清理" AutomationProperties.AutomationId="btn-cleancache" Click="OnCleanCache">
+                                <TextBlock Text="清理" Foreground="{StaticResource B.Cyan}" Style="{StaticResource T.Dim}" /></Button></Grid>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 草稿条 -->
+        <Border Grid.Row="4" Height="36" CornerRadius="{StaticResource R.Panel}" Background="{StaticResource G.Draft}"
+                BorderBrush="{StaticResource B.Pink}" BorderThickness="1" Padding="16,0">
+
+    <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="VtDraft" Text="草稿为空" Style="{StaticResource T.Sub}" />
+                    <TextBlock Text="改写不写入也会保留在草稿里，下次打开仍在" Style="{StaticResource T.Dim}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="BtnReset" Height="28" Padding="12,0" Style="{StaticResource Btn.Ghost}" Margin="0,0,10,0"
+                            AutomationProperties.Name="恢复默认" AutomationProperties.AutomationId="btn-reset" Click="OnReset">
+                        <TextBlock Text="恢复默认" Style="{StaticResource T.Dim}" VerticalAlignment="Center" /></Button>
+                    <Button x:Name="BtnDiff" Height="28" Padding="12,0" Style="{StaticResource Btn.Ghost}" Margin="0,0,10,0"
+                            AutomationProperties.Name="查看差异" AutomationProperties.AutomationId="btn-diff" Click="OnDiff">
+                        <TextBlock Text="查看差异" Style="{StaticResource T.Dim}" VerticalAlignment="Center" /></Button>
+                    <Button x:Name="BtnWrite" Height="28" Padding="16,0" Style="{StaticResource Btn.Main}"
+                            AutomationProperties.Name="写入并应用" AutomationProperties.AutomationId="btn-write" Click="OnWrite">
+                        <TextBlock Text="写入并应用" Foreground="White" Style="{StaticResource T.Dim}" VerticalAlignment="Center" /></Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

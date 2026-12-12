@@ -1,0 +1,175 @@
+﻿# 提交前红线自检（把 P1/P2 挡在提交之前，不是等发版才发现）。
+# 退出码 = BLOCK 条数（>0 即不许提交）。WARN 只提示，不拦。
+param(
+    [string]$Repo = 'D:\Apps\GTA6Box',
+    [switch]$Staged,
+    [switch]$All,
+    [string]$Message = '',
+    [switch]$Release,
+    [switch]$SelfTest,
+    [switch]$Quiet
+)
+$ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
+$TextExt = @('.cs', '.ps1', '.psm1', '.py', '.js', '.ts', '.json', '.md', '.xaml', '.xml', '.csproj', '.sln', '.html', '.css', '.ini', '.cfg', '.yml', '.yaml', '.txt', '.bat', '.cmd', '.sh', '.sql')
+$SensitivePattern = '(^|/)(\.env|\.secrets/|id_rsa|id_ed25519)|\.(key|pfx|pem|p12|db|db-wal|db-shm|snk)$'
+$JunkPattern = '\.(log|tmp|bak|orig|rej)$|(^|/)Thumbs\.db$|(^|/)\.DS_Store$'
+$BigFileMB = 20
+
+function Get-FileList([string]$repoPath, [switch]$onlyStaged, [switch]$includeWorktree) {
+    $out = New-Object System.Collections.ArrayList
+    $staged = @(git -C $repoPath diff --cached --name-only --diff-filter=ACMR 2>$null)
+    foreach ($f in $staged) { if ($f) { [void]$out.Add($f) } }
+    if (-not $onlyStaged) {
+        $untracked = @(git -C $repoPath ls-files --others --exclude-standard 2>$null)
+        foreach ($f in $untracked) { if ($f) { [void]$out.Add($f) } }
+    }
+    if ($includeWorktree) {
+        $mod = @(git -C $repoPath diff --name-only 2>$null)
+        foreach ($f in $mod) { if ($f) { [void]$out.Add($f) } }
+    }
+    return @($out | Sort-Object -Unique)
+}
+
+function Invoke-Preflight([string]$repoPath, [string[]]$files, [string]$msg, [switch]$releaseCheck, [switch]$quiet) {
+    $block = New-Object System.Collections.ArrayList
+    $warn = New-Object System.Collections.ArrayList
+
+    # 1) 敏感文件
+    foreach ($f in $files) {
+        $norm = ($f -replace '\\', '/')
+        if ($norm -match $SensitivePattern) { [void]$block.Add('敏感文件进提交：' + $f) }
+        if ($norm -match $JunkPattern) { [void]$warn.Add('临时/垃圾文件：' + $f) }
+    }
+
+    # 2) 大文件 / 冲突标记 / 语法
+    $parserErrors = 0
+    foreach ($f in $files) {
+        $full = Join-Path $repoPath $f
+        if (-not (Test-Path $full)) { continue }
+        $item = Get-Item $full -ErrorAction SilentlyContinue
+        if (-not $item -or $item.PSIsContainer) { continue }
+        if ($item.Length -gt ($BigFileMB * 1MB)) {
+            [void]$block.Add('单文件超过 ' + $BigFileMB + 'MB（走发布链路）：' + $f + ' ' + [math]::Round($item.Length / 1MB, 1) + 'MB')
+            continue
+        }
+        $ext = [IO.Path]::GetExtension($f).ToLower()
+        if ($TextExt -notcontains $ext) { continue }
+
+        $text = ''
+        try { $text = [IO.File]::ReadAllText($full, [Text.Encoding]::UTF8) } catch { continue }
+
+        if ($text -match '(?m)^<<<<<<< ') { [void]$block.Add('残留冲突标记：' + $f) }
+
+        if ($ext -eq '.ps1' -or $ext -eq '.psm1') {
+            $err = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$null, [ref]$err)
+            if ($err -and $err.Count -gt 0) {
+                $parserErrors++
+                [void]$block.Add('PowerShell 语法错误：' + $f + '（首条：' + $err[0].Message + '）')
+            }
+            $bytes = [IO.File]::ReadAllBytes($full)
+            $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+            $hasCjk = ($text -match '[\u4e00-\u9fff]')
+            if ($hasCjk -and -not $hasBom) {
+                [void]$warn.Add('含中文但无 UTF-8 BOM（PS 5.1 按 GBK 读可能解析崩）：' + $f)
+            }
+        }
+
+        if ($ext -eq '.py') {
+            $py = Get-Command python -ErrorAction SilentlyContinue
+            if ($py -and -not $quiet) {
+                $null = & python -m py_compile $full 2>&1
+                if ($LASTEXITCODE -ne 0) { [void]$block.Add('Python 语法错误：' + $f) }
+            }
+        }
+    }
+
+    # 3) 提交信息
+    if ($PSBoundParameters.ContainsKey('msg') -or $msg -ne '') {
+        $t = $msg.Trim()
+        if ($t.Length -eq 0) { [void]$warn.Add('提交信息为空') }
+        elseif ($t.Length -lt 8) { [void]$warn.Add('提交信息过短（写清楚改了什么 + 为什么）：' + $t) }
+        elseif ($t -match '^(fix|update|upd|wip|test|修改|更新|提交|临时)[。.!！]?$') { [void]$warn.Add('提交信息无信息量：' + $t) }
+    }
+
+    # 4) 发版前：版本两处一致（payload/runtime.json 与 payload/play.ps1 头注释）
+    if ($releaseCheck) {
+        $rt = Join-Path $repoPath 'payload\runtime.json'
+        $pl = Join-Path $repoPath 'payload\play.ps1'
+        if (-not (Test-Path $rt)) { [void]$block.Add('发版前检查：找不到 payload\runtime.json') }
+        if (-not (Test-Path $pl)) { [void]$block.Add('发版前检查：找不到 payload\play.ps1') }
+        if ((Test-Path $rt) -and (Test-Path $pl)) {
+            $ver = ''
+            try { $ver = [string](([IO.File]::ReadAllText($rt, [Text.Encoding]::UTF8) | ConvertFrom-Json).version) } catch { }
+            if (-not $ver) { [void]$block.Add('发版前检查：runtime.json 读不出 version') }
+            else {
+                $head = ''
+                try { $head = (Get-Content $pl -TotalCount 20 -Encoding UTF8) -join [string][char]10 } catch { }
+                if ($head -notmatch [regex]::Escape($ver)) {
+                    [void]$block.Add('发版前检查：play.ps1 头注释没有 ' + $ver + '（runtime.json 与 play.ps1 版本不一致）')
+                }
+            }
+        }
+    }
+
+    return @{ Block = @($block); Warn = @($warn) }
+}
+
+if ($SelfTest) {
+    $fail = 0
+    $tmp = Join-Path $env:TEMP ('gta6-pf-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path (Join-Path $tmp 'src') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $tmp 'payload') | Out-Null
+    # 干净文件
+    [IO.File]::WriteAllText((Join-Path $tmp 'src\ok.ps1'), '$a = 1' + [char]10, (New-Object Text.UTF8Encoding($true)))
+    # 冲突标记
+    [IO.File]::WriteAllText((Join-Path $tmp 'src\bad.cs'), '<<<<<<< HEAD' + [char]10 + 'x' + [char]10, (New-Object Text.UTF8Encoding($false)))
+    # 语法错
+    [IO.File]::WriteAllText((Join-Path $tmp 'src\broken.ps1'), 'function f( {' + [char]10, (New-Object Text.UTF8Encoding($true)))
+    # 敏感文件
+    [IO.File]::WriteAllText((Join-Path $tmp '.env'), 'K=1' + [char]10, (New-Object Text.UTF8Encoding($false)))
+    # 版本不一致
+    [IO.File]::WriteAllText((Join-Path $tmp 'payload\runtime.json'), '{"version":"v1.3.0dev"}', (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText((Join-Path $tmp 'payload\play.ps1'), '# larp v1.2.0dev' + [char]10, (New-Object Text.UTF8Encoding($true)))
+
+    $r1 = Invoke-Preflight -repoPath $tmp -files @('src\ok.ps1') -msg 'fix: 修正空引用' -quiet
+    if ($r1.Block.Count -ne 0) { Write-Host ('[selftest] 干净文件被拦：' + ($r1.Block -join '; ')); $fail++ }
+
+    $r2 = Invoke-Preflight -repoPath $tmp -files @('src\bad.cs', 'src\broken.ps1', '.env') -msg 'x' -quiet
+    if ($r2.Block.Count -lt 3) { Write-Host ('[selftest] 三类红线未全拦，实际 ' + $r2.Block.Count + ' 条'); $fail++ }
+    if (-not ($r2.Block -match '冲突标记')) { Write-Host '[selftest] 未识别冲突标记'; $fail++ }
+    if (-not ($r2.Block -match '语法错误')) { Write-Host '[selftest] 未识别 PS 语法错误'; $fail++ }
+    if (-not ($r2.Block -match '敏感文件')) { Write-Host '[selftest] 未识别敏感文件'; $fail++ }
+    if (-not ($r2.Warn -match '过短|无信息量')) { Write-Host '[selftest] 未提示提交信息问题'; $fail++ }
+
+    $r3 = Invoke-Preflight -repoPath $tmp -files @('src\ok.ps1') -msg 'fix: 补测试' -releaseCheck -quiet
+    if (-not ($r3.Block -match '版本不一致|没有 v1\.3\.0dev')) { Write-Host '[selftest] 未识别版本不一致'; $fail++ }
+
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    if ($fail -eq 0) { Write-Host '[selftest] 通过（6 条）'; exit 0 }
+    Write-Host ('[selftest] 失败 ' + $fail + ' 条')
+    exit 1
+}
+
+Push-Location $Repo
+$files = @(Get-FileList -repoPath $Repo -onlyStaged:([bool]$Staged) -includeWorktree:([bool]$All))
+Pop-Location
+
+if ($files.Count -eq 0) {
+    Write-Host '[preflight] 没有待提交文件（暂存区为空）'
+    exit 0
+}
+
+$res = Invoke-Preflight -repoPath $Repo -files $files -msg $Message -releaseCheck:([bool]$Release) -quiet:([bool]$Quiet)
+
+Write-Host ('[preflight] 检查 ' + $files.Count + ' 个文件：BLOCK=' + $res.Block.Count + '  WARN=' + $res.Warn.Count)
+foreach ($b in $res.Block) { Write-Host ('  [BLOCK] ' + $b) }
+foreach ($w in $res.Warn) { Write-Host ('  [WARN ] ' + $w) }
+if ($res.Block.Count -gt 0) {
+    Write-Host '[preflight] 有红线未清 → 解决后再提交（不许带 P1/P2 进 dev）'
+    exit $res.Block.Count
+}
+Write-Host '[preflight] 红线全清，可以提交'
+exit 0

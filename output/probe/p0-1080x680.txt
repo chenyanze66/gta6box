@@ -1,0 +1,1 @@
+page=启动台 size=1080x680 doc=0 clip=0 rows=0 expect=0 tableH=0 rowH=0 detail= assert=linksBottom=634 cardContentBottom=635 btn=20/20/19/unnamed0 fake=0 linkPass=True tabs=1/0 autocheck=enter=22:24:19.974 done=22:24:20.051 cost=77ms

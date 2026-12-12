@@ -1,0 +1,50 @@
+#!/bin/sh
+# 分支保护：test / release / main 只允许 tools/ci/gate.ps1 推送。
+# gate.ps1 推送前写一次性令牌 <repo>/.git/gate-approved，每行：随机串|refs/heads/xxx|commit_sha
+# 令牌 10 分钟内有效（用 stat 取 mtime），用完立即删除。
+
+root="$(git rev-parse --show-toplevel)"
+guard="$root/.git/gate-approved"
+now=$(date +%s)
+reject=0
+
+while read local_ref local_sha remote_ref remote_sha; do
+    local_sha=$(printf '%s' "$local_sha" | tr -d '\r')
+    remote_sha=$(printf '%s' "$remote_sha" | tr -d '\r')
+    case "$remote_ref" in
+        refs/heads/test|refs/heads/release|refs/heads/main)
+            ok=0
+            if [ -f "$guard" ]; then
+                mtime=$(stat -c %Y "$guard" 2>/dev/null || echo 0)
+                if [ "$mtime" -gt 0 ] 2>/dev/null; then
+                    age=$((now - mtime))
+                else
+                    age=0
+                fi
+                if [ "$age" -ge 0 ] && [ "$age" -lt 600 ]; then
+                    # gate.ps1 写的令牌文件末尾没有换行符，read 会漏掉最后一行：
+                    # 用 `read ... || [ -n "$nonce" ]` 兜住无尾换行的最后一条。
+                    while IFS='|' read -r nonce ref sha || [ -n "$nonce" ]; do
+                        ref=$(printf '%s' "$ref" | tr -d '\r')
+                        sha=$(printf '%s' "$sha" | tr -d '\r')
+                        if [ -n "$ref" ] && [ "$ref" = "$remote_ref" ] && [ "$sha" = "$local_sha" ]; then
+                            ok=1
+                            break
+                        fi
+                    done < "$guard"
+                fi
+            fi
+            if [ "$ok" -eq 1 ] && [ "$remote_sha" != "0000000000000000000000000000000000000000" ]; then
+                if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then ok=0; fi
+            fi
+            if [ "$ok" -ne 1 ]; then
+                echo "[hook] 拒绝直接推送到 ${remote_ref#refs/heads/}：请走 tools/ci/gate.ps1" >&2
+                reject=1
+            fi
+            ;;
+    esac
+done
+
+if [ -f "$guard" ]; then rm -f "$guard"; fi
+if [ "$reject" -ne 0 ]; then exit 1; fi
+exit 0

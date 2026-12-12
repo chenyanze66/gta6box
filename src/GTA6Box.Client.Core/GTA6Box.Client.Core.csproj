@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>12</LangVersion>
@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\GTA6Box.Core\GTA6Box.Core.csproj" />
+    <ProjectReference Include="..\GTA6Box.Runtime\GTA6Box.Runtime.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- 内置 UnRAR：客户端自带，用户机器不需要装 WinRAR -->

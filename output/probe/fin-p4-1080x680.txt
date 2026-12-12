@@ -1,0 +1,1 @@
+page=诊断 size=1080x680 doc=0 clip=0 rows=0 expect=0 tableH=0 rowH=0 detail= assert=没找到链接行 btn=10/10/10/unnamed0 fake=0 linkPass=False tabs=1/0 igap=335@卡[帧时间曲线]底部空：帧时间曲线 之后 autocheck=enter=00:00:00.000 done=— cost=—ms

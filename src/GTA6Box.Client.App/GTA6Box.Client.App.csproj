@@ -26,4 +26,8 @@
     <EmbeddedResource Include="Assets\panel-bg.jpg" LogicalName="GTA6Box.Panel.bg.jpg" />
     <EmbeddedResource Include="Assets\app.ico" LogicalName="GTA6Box.App.ico" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- 品牌图标：粉→青渐变方块，窗口与任务栏共用 -->
+    <EmbeddedResource Include="Ui\brand.ico" LogicalName="GTA6Box.Brand.ico" />
+  </ItemGroup>
 </Project>

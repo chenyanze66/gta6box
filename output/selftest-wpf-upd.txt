@@ -1,0 +1,128 @@
+GTA6Box WPF 交互自测 2026-12-11 23:28:35
+[0] DPI 感知 = 2（期望 2 PerMonitorV2）
+[1] 改 2 项后草稿数 = 2（期望 2）
+[1] 写入 2 项，未生效 0 项（期望 2 / 0）
+[1] 回读一致后草稿归零 = 0（期望 0）
+[2] 只读键流式加载预算：写入 0，未生效 1，原因「由启动器生成 · 服务端覆盖」 → PASS
+[FAKE] PASS 五页 + 更新页：Cursor=Hand 但不是 ButtonBase 的元素 = 0
+[BTN] 逐按钮门禁：UIA 名字 / Enabled / 可 Invoke / 点击后可见变化
+[BTN] page=0 可见按钮 20 个（LaunchPage）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=0 #0 「最小化」 Button（Id=btn-min）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=0 #1 「关闭」 Button（Id=btn-close）
+[BTN] SKIP 已在当前域，点击本无变化 page=0 #2 「启动」 Button（Id=nav-0）
+[BTN] PASS page=0 #3 「资源」 Button 已切到域 1
+[BTN] PASS page=0 #4 「性能」 Button 已切到域 2
+[BTN] PASS page=0 #5 「输入」 Button 已切到域 3
+[BTN] PASS page=0 #6 「诊断」 Button 已切到域 4
+[BTN] PASS page=0 #7 「我的」 Button 已切到域 5
+[BTN] PASS page=0 #8 「启动台」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=0 #9 「启动游戏」 Button（Id=btn-launch）
+[BTN] PASS page=0 #10 「一键保底」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] PASS page=0 #11 「回滚上次」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] PASS page=0 #12 「重扫目录」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] PASS page=0 #13 「运行任务」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] PASS page=0 #14 「着色器」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] PASS page=0 #15 「自检」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] PASS page=0 #16 「重新自检」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] PASS 动作有结果（遮住底轨仍变化）page=0 #17 「建议更新」 Button：「nav=0|page=LaunchPage|wi…」→「nav=0|page=LaunchPage|wi…」
+[BTN] PASS 动作有结果（遮住底轨仍变化）page=0 #18 「快捷键方案」 Button：「nav=0|page=LaunchPage|wi…」→「nav=3|page=InputPage|win…」
+[BTN] PASS page=0 #19 「去启动游戏」 Button 变化：「nav=0|page=LaunchPage|ac…」→「nav=0|page=LaunchPage|ac…」
+[BTN] page=1 可见按钮 18 个（ResourcesPage）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=1 #0 「最小化」 Button（Id=btn-min）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=1 #1 「关闭」 Button（Id=btn-close）
+[BTN] PASS page=1 #2 「启动」 Button 已切到域 0
+[BTN] SKIP 已在当前域，点击本无变化 page=1 #3 「资源」 Button（Id=nav-1）
+[BTN] PASS page=1 #4 「性能」 Button 已切到域 2
+[BTN] PASS page=1 #5 「输入」 Button 已切到域 3
+[BTN] PASS page=1 #6 「诊断」 Button 已切到域 4
+[BTN] PASS page=1 #7 「我的」 Button 已切到域 5
+[BTN] PASS page=1 #8 「资源」 Button 变化：「nav=1|page=ResourcesPage…」→「nav=1|page=ResourcesPage…」
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=1 #9 「换目录」 Button（Id=btn-pickdir）
+[BTN] PASS page=1 #10 「组件与运行库」 Button 变化：「nav=1|page=ResourcesPage…」→「nav=1|page=ResourcesPage…」
+[BTN] PASS page=1 #11 「重新扫描」 Button 变化：「nav=1|page=ResourcesPage…」→「nav=1|page=ResourcesPage…」
+[BTN] PASS page=1 #12 「查看缺失清单」 Button 变化：「nav=1|page=ResourcesPage…」→「nav=1|page=ResourcesPage…」
+[BTN] PASS page=1 #13 「打开游戏本体渠道」 Button 变化：「nav=1|page=ResourcesPage…」→「nav=1|page=ResourcesPage…」
+[BTN] PASS page=1 #14 「打开主程序与补丁渠道」 Button 变化：「nav=1|page=ResourcesPage…」→「nav=1|page=ResourcesPage…」
+[BTN] PASS page=1 #15 「打开运行库渠道」 Button 变化：「nav=1|page=ResourcesPage…」→「nav=1|page=ResourcesPage…」
+[BTN] PASS 动作有结果（遮住底轨仍变化）page=1 #16 「建议更新」 Button：「nav=1|page=ResourcesPage…」→「nav=1|page=ResourcesPage…」
+[BTN] PASS 动作有结果（遮住底轨仍变化）page=1 #17 「快捷键方案」 Button：「nav=1|page=ResourcesPage…」→「nav=3|page=InputPage|win…」
+[BTN] page=2 可见按钮 18 个（PerformancePage）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=2 #0 「最小化」 Button（Id=btn-min）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=2 #1 「关闭」 Button（Id=btn-close）
+[BTN] PASS page=2 #2 「启动」 Button 已切到域 0
+[BTN] PASS page=2 #3 「资源」 Button 已切到域 1
+[BTN] SKIP 已在当前域，点击本无变化 page=2 #4 「性能」 Button（Id=nav-2）
+[BTN] PASS page=2 #5 「输入」 Button 已切到域 3
+[BTN] PASS page=2 #6 「诊断」 Button 已切到域 4
+[BTN] PASS page=2 #7 「我的」 Button 已切到域 5
+[BTN] PASS page=2 #8 「参数」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #9 「套用推荐值」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #10 「纹理品质」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #11 「超分模式」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #12 「帧生成倍数」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #13 「分辨率」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #14 「清理」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #15 「恢复默认」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #16 「查看差异」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] PASS page=2 #17 「写入并应用」 Button 变化：「nav=2|page=PerformancePa…」→「nav=2|page=PerformancePa…」
+[BTN] page=3 可见按钮 10 个（InputPage）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=3 #0 「最小化」 Button（Id=btn-min）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=3 #1 「关闭」 Button（Id=btn-close）
+[BTN] PASS page=3 #2 「启动」 Button 已切到域 0
+[BTN] PASS page=3 #3 「资源」 Button 已切到域 1
+[BTN] PASS page=3 #4 「性能」 Button 已切到域 2
+[BTN] SKIP 已在当前域，点击本无变化 page=3 #5 「输入」 Button（Id=nav-3）
+[BTN] PASS page=3 #6 「诊断」 Button 已切到域 4
+[BTN] PASS page=3 #7 「我的」 Button 已切到域 5
+[BTN] PASS page=3 #8 「键鼠与手柄」 Button 变化：「nav=3|page=InputPage|act…」→「nav=3|page=InputPage|act…」
+[BTN] PASS page=3 #9 「重新检测」 Button 变化：「nav=3|page=InputPage|act…」→「nav=3|page=InputPage|act…」
+[BTN] page=4 可见按钮 12 个（DiagnosticsPage）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=4 #0 「最小化」 Button（Id=btn-min）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=4 #1 「关闭」 Button（Id=btn-close）
+[BTN] PASS page=4 #2 「启动」 Button 已切到域 0
+[BTN] PASS page=4 #3 「资源」 Button 已切到域 1
+[BTN] PASS page=4 #4 「性能」 Button 已切到域 2
+[BTN] PASS page=4 #5 「输入」 Button 已切到域 3
+[BTN] SKIP 已在当前域，点击本无变化 page=4 #6 「诊断」 Button（Id=nav-4）
+[BTN] PASS page=4 #7 「我的」 Button 已切到域 5
+[BTN] PASS page=4 #8 「诊断」 Button 变化：「nav=4|page=DiagnosticsPa…」→「nav=4|page=DiagnosticsPa…」
+[BTN] PASS page=4 #9 「查看记录」 Button 变化：「nav=4|page=DiagnosticsPa…」→「nav=4|page=DiagnosticsPa…」
+[BTN] PASS page=4 #10 「日志分析」 Button 变化：「nav=4|page=DiagnosticsPa…」→「nav=4|page=DiagnosticsPa…」
+[BTN] PASS page=4 #11 「生成崩溃包」 Button 变化：「nav=4|page=DiagnosticsPa…」→「nav=4|page=DiagnosticsPa…」
+[BTN] page=5 可见按钮 10 个（MinePage）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=5 #0 「最小化」 Button（Id=btn-min）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=5 #1 「关闭」 Button（Id=btn-close）
+[BTN] PASS page=5 #2 「启动」 Button 已切到域 0
+[BTN] PASS page=5 #3 「资源」 Button 已切到域 1
+[BTN] PASS page=5 #4 「性能」 Button 已切到域 2
+[BTN] PASS page=5 #5 「输入」 Button 已切到域 3
+[BTN] PASS page=5 #6 「诊断」 Button 已切到域 4
+[BTN] SKIP 已在当前域，点击本无变化 page=5 #7 「我的」 Button（Id=nav-5）
+[BTN] PASS page=5 #8 「关于与更新」 Button 变化：「nav=5|page=MinePage|act=…」→「nav=5|page=MinePage|act=…」
+[BTN] PASS page=5 #9 「检查更新」 Button 变化：「nav=5|page=MinePage|act=…」→「nav=5|page=MinePage|act=…」
+[BTN] page=-1 可见按钮 11 个（UpdatePage）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=-1 #0 「最小化」 Button（Id=btn-min）
+[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）page=-1 #1 「关闭」 Button（Id=btn-close）
+[BTN] PASS page=-1 #2 「启动」 Button 已切到域 0
+[BTN] PASS page=-1 #3 「资源」 Button 已切到域 1
+[BTN] PASS page=-1 #4 「性能」 Button 已切到域 2
+[BTN] PASS page=-1 #5 「输入」 Button 已切到域 3
+[BTN] PASS page=-1 #6 「诊断」 Button 已切到域 4
+[BTN] PASS page=-1 #7 「我的」 Button 已切到域 5
+[BTN] PASS page=-1 #8 「关于与更新」 Button 变化：「nav=5|page=UpdatePage|ac…」→「nav=5|page=UpdatePage|ac…」
+[BTN] PASS page=-1 #9 「稍后」 Button 变化：「nav=5|page=UpdatePage|ac…」→「nav=5|page=UpdatePage|ac…」
+[BTN] PASS page=-1 #10 「立即更新」 Button 变化：「立即更新」→「更新中…」
+[BTN] RESULT 按钮 99 个：Invoke 测 77（PASS 77 / FAIL 0），真禁用 0，跳过 22，有名字 99
+[LAUNCH] 未选目录 → Failed「还没有选游戏目录，先去「资源」页选一次」 PASS
+[LAUNCH] 点启动 → 状态 Starting「正在启动游戏…」
+[LAUNCH] larp 进程出现 = True（634ms）
+[LAUNCH] 启动日志 = launch-20261211-232824.log
+[STORE] 会话记录 条数=1 标记=「采样不足」时长=2 分 5 秒 PASS
+[STORE] 崩溃包 crash-20261211-232824.zip 715B 3 个文件 PASS
+[STORE] 日志候选首选=play-20260101.log 共3份 PASS
+[STORE] 只有工具日志 → HasGameLog=False（期望 False）PASS
+[UI] PASS p1p2-hidden 六页 + 更新页：帧率历史/预设方案/映射方案/远程协助 入口与文案均为 0（第④条命令栏搜索无索引，人工走查）
+[UPDATE] A1 点立即更新 -> Busy=True 进度「」 FAIL
+[UPDATE] A2 失败分支 -> ErrorKind= 文案「」 FAIL
+[UPDATE] A3 连点三次 -> 实际执行 0 次（期望 1） FAIL
+RESULT FAIL (3 failed)

@@ -39,6 +39,31 @@ internal static class Program
             return 0;
         }
 
+        // 新界面预览开关（重构期用，验证完后转为默认）
+        if (Environment.GetEnvironmentVariable("GTA6BOX_NEW_UI") == "1")
+        {
+            ApplicationConfiguration.Initialize();
+            var host = new RuntimeHost(root);
+            try
+            {
+                var cfg0 = AppConfig.Load(root);
+                if (!string.IsNullOrWhiteSpace(cfg0.GameDir)) host.Attach(cfg0.GameDir!);
+            }
+            catch { }
+            try
+            {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += (_, ex) => File.AppendAllText(@"D:\newui-error.txt", DateTime.Now + " UI异常: " + ex.Exception + Environment.NewLine);
+                Application.Run(new Ui.ShellForm(host));
+            }
+            catch (Exception ex)
+            {
+                File.AppendAllText(@"D:\newui-error.txt", DateTime.Now + " 启动异常: " + ex + Environment.NewLine);
+                throw;
+            }
+            return 0;
+        }
+
         // 单实例：已经在托盘里跑着，就不要再装一遍/开第二个
         var mutex = new System.Threading.Mutex(true, "Global\\GTA6Box-Shell", out var isFirst);
         if (!isFirst)

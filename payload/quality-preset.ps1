@@ -51,6 +51,17 @@ $want = [ordered]@{
 
 $text = Get-Content $cfgFile -Raw
 
+# 历史非法值归一：老版本 payload 曾把 frame_rate 直接写成 1000，而引擎只认 default/30/40/60。
+# 非法值属于坏数据、不属于"用户已调好的值"，所以非强制模式也要改写一次。
+$frPattern = '(?m)^frame_rate\s*=\s*(.*)$'
+if ($text -match $frPattern) {
+    $frValue = [regex]::Match($text, $frPattern).Groups[1].Value.Trim()
+    if ($frValue -notin @('default', '30', '40', '60')) {
+        $text = [regex]::Replace($text, $frPattern, 'frame_rate = default', 1)
+        Write-Host ('frame_rate 归一：非法值 ' + $frValue + ' -> default（引擎只接受 default/30/40/60）')
+    }
+}
+
 # 强制覆盖开关
 $force = $env:LARP_PRESET_OVERWRITE -eq '1'
 if (-not $force) {
