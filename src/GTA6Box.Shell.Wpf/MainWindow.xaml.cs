@@ -129,6 +129,8 @@ public partial class MainWindow : Window
     public int CurrentIndex => _current;
     public Border? RootSurface => WinRoot;
     public string PageHostType => (PageHost.Content as FrameworkElement)?.GetType().Name ?? "";
+    /// <summary>自测用：当前页标题，配合 PageHostType 判断"到底切没切页"。</summary>
+    public string PageTitleForTest => PageTitle.Text;
 
     public MainWindow(string root, double width, double height)
     {

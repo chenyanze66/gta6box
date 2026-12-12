@@ -709,9 +709,22 @@ public partial class App : Application
                 if (peer.GetPattern(PatternInterface.Invoke) is not IInvokeProvider inv)
                 { Check($"nav-{i} 支持 Invoke 模式", false); continue; }
 
-                inv.Invoke();                       // 与真人点击走同一条 Click 链路
-                await Task.Delay(150);
-                Check($"nav-{i} 点击后切页", win.CurrentIndex == i, $"CurrentIndex={win.CurrentIndex}");
+                try { inv.Invoke(); }                 // 与真人点击走同一条 Click 链路
+                catch (Exception navEx)
+                {
+                    // 页面构造抛异常会被 CrashGuard 吃掉（Handled=true），断言只看得到"没切页"，
+                    // 这里必须把异常本身记下来，否则永远查不到真正原因。
+                    lines.Add($"INFO  nav-{i} Invoke 抛异常 {navEx.GetType().Name}: {navEx.Message}");
+                }
+                // **不许固定 delay 再读**：Select() 里要建页面，页面 Loaded 里还有活（体检/枚举/布局），
+                // 固定 150ms 读到的是中间态——实测同一产物两次跑出 0 / 5 / 1 三种值，
+                // 被当成"导航坏了"报上来一次。改成轮询等到位，超时才算失败。
+                var swNav = System.Diagnostics.Stopwatch.StartNew();
+                while (swNav.ElapsedMilliseconds < 3000 && win.CurrentIndex != i)
+                    await Task.Delay(50);
+                Check($"nav-{i} 点击后切页", win.CurrentIndex == i,
+                      $"CurrentIndex={win.CurrentIndex}（等待 {swNav.ElapsedMilliseconds}ms）"
+                      + $" Page={win.PageHostType} Title={win.PageTitleForTest}");
             }
 
             // 命中测试前把自己置顶：否则 WindowFromPoint 返回的是恰好压在上面的别的窗口，
@@ -739,8 +752,17 @@ public partial class App : Application
 
             // 真鼠标点击：SetCursorPos + mouse_event 产生一条与真人完全相同的输入，
             // 比 PostMessage 可信（posted 消息 WPF 会校验光标位置，容易被忽略）。
+            // **但门禁壳被挪到屏幕外（Left=-20000）+ Opacity=0**：这时屏幕坐标点击会落到别的窗口或
+            // 错位到相邻按钮上（实测点 nav-2 得到 CurrentIndex=3），所以这一条只在窗口可见时判分，
+            // 屏幕外只记 INFO——不能用它给"门禁能不能点"下结论，UIA Invoke 那条才是判据。
             var target = FindNavButton(win, "nav-2");
-            if (target is not null)
+            bool offscreenWindow = win.Left < -10000 || win.Opacity <= 0.01;
+            if (target is not null && offscreenWindow)
+            {
+                lines.Add($"INFO  坐标点击 nav-2（门禁壳在屏幕外 / Opacity=0，鼠标坐标点击不适用，不计分）" +
+                          $"CurrentIndex={win.CurrentIndex}");
+            }
+            else if (target is not null)
             {
                 var c = target.TranslatePoint(new Point(target.ActualWidth / 2, target.ActualHeight / 2), win);
                 var spt = win.PointToScreen(c);
