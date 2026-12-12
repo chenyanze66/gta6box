@@ -35,11 +35,18 @@ function Invoke-GatePush([string[]]$Refs) {
 
 if ($Promote) {
     if (-not $ConfirmRelease) { Write-Host '发布合并必须人工确认：加 -ConfirmRelease'; Pop-Location; exit 2 }
-    # 发版同样要有 +2：release 只在有签核的 test 提交上推进。
-    # -Check 内部：test 是 merge commit 时回溯第二父（被合入来源），普通提交时直接用自身，
-    # 因此这里固定 -Head 'test' 是有意的，不代表校验 release..test 差异。
+    # 发版同样要有 +2，且校验对象必须明确：test 头必须是 gate 产生的 merge，
+    # 取它的第二父（被合入的来源提交）校验报告与签字——不靠回溯猜，也不校验 merge 自身。
     Write-Host '=== 发版前 +2 复核（版本维护） ==='
-    & (Join-Path $Repo 'tools\ci\sign.ps1') -Repo $Repo -Check -Head 'test'
+    $testSha = (git rev-parse test 2>$null).Trim()
+    $tParents = @((git rev-list --parents -n 1 $testSha 2>$null) -split '\s+' | Where-Object { $_ })
+    if ($tParents.Count -lt 3) {
+        Write-Host '[gate] test 头不是 merge 提交：发版只接受经 gate 合入的 test（历史遗留请先归并）'
+        Pop-Location
+        exit 5
+    }
+    Write-Host ('[gate] 发版校验对象：test 第二父 ' + $tParents[2].Substring(0, 7))
+    & (Join-Path $Repo 'tools\ci\sign.ps1') -Repo $Repo -Check -Head $tParents[2]
     $promoteSignRc = $LASTEXITCODE
     if ($promoteSignRc -ne 0) {
         Write-Host ('[gate] 发版复核未通过（退出码 ' + $promoteSignRc + '），不推进 release')
@@ -101,12 +108,23 @@ Write-Host '=== 4/4 +2 复核（版本维护） ==='
 if ($env:GTA6_CI_SKIP_REVIEW -eq '1') {
     Write-Host '[gate] 演练模式：跳过 +2 复核（正式合并必须去掉 GTA6_CI_SKIP_REVIEW）'
 } else {
-    & (Join-Path $Repo 'tools\ci\sign.ps1') -Repo $Repo -Check -Base $To -Head $From
-    $signRc = $LASTEXITCODE
-    if ($signRc -eq 5) { Write-Host '[gate] 缺 +2 复核签字，不合入（先 tools\ci\sign.ps1 -Verdict +2）'; Pop-Location; exit 5 }
-    if ($signRc -eq 6) { Write-Host '[gate] AI 报告仍有 P1/P2，不合入'; Pop-Location; exit 6 }
-    if ($signRc -eq 7) { Write-Host '[gate] 缺 AI 评审报告，不合入'; Pop-Location; exit 7 }
-    if ($signRc -ne 0) { Write-Host ('[gate] +2 复核不可用（退出码 ' + $signRc + '），不合入'); Pop-Location; exit 5 }
+    # 逐提交校验：区间里每个提交都必须有干净报告 + 2 签字，只查 HEAD 等于前面几个提交没人看
+    $commits = @(git rev-list ($To + '..' + $From) 2>$null)
+    Write-Host ('[gate] 区间内 ' + $commits.Count + ' 个提交，逐个校验报告与签字')
+    $bad = @()
+    foreach ($cm in $commits) {
+        $shortCm = $cm.Substring(0, 7)
+        & (Join-Path $Repo 'tools\ci\sign.ps1') -Repo $Repo -Check -Head $cm | Out-Null
+        $rcCm = $LASTEXITCODE
+        if ($rcCm -ne 0) { $bad += ($shortCm + '(rc=' + $rcCm + ')') } else { Write-Host ('  ' + $shortCm + ' OK') }
+    }
+    if ($bad.Count -gt 0) {
+        Write-Host ('[gate] 以下提交缺干净报告或 +2 签字：' + ($bad -join ', '))
+        Write-Host '[gate] rc=5 缺签字 / 6 P1P2 未清 / 7 缺报告（分批报告见 reports/ai-review/batches）'
+        Pop-Location
+        exit 5
+    }
+    Write-Host '[gate] 区间内每个提交都有干净报告与 +2 签字'
 }
 
 if ($NoMerge) { Write-Host '[gate] 检查全部通过（未合并）'; Pop-Location; exit 0 }

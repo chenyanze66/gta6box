@@ -36,18 +36,43 @@ function Read-Ledger([string]$path) {
 
 function Get-Approval($entries, [string]$sha) {
     if (-not $entries -or $entries.Count -eq 0) { return $null }
+    # 台账里存 7 位短 SHA；校验可能传完整 SHA。统一截到 7 位比较，避免长度不一致导致「签过却判未签」。
     $target = $sha.Trim().ToLower()
     if ($target.Length -lt 7) { return $null }
+    $target = $target.Substring(0, 7)
     $best = $null
     foreach ($e in $entries) {
         if (-not $e) { continue }
         if ([string]$e.verdict -ne '+2') { continue }
         $s = ([string]$e.sha).Trim().ToLower()
-        if ($s.Length -lt 7 -or $s.Length -gt $target.Length) { continue }
-        if (-not $target.StartsWith($s)) { continue }
+        if ($s.Length -lt 7) { continue }
+        if ($s.Substring(0, 7) -ne $target) { continue }
         if (-not $best) { $best = $e }
     }
     return $best
+}
+
+function Find-BatchReports([string]$reportDir, [string]$sha) {
+    # 单提交 diff 超过 200k 字符必须分批复检；分批报告放在 batches/ 下，文件名带 -bN
+    $dir = Join-Path $reportDir 'batches'
+    if (-not (Test-Path $dir)) { return @() }
+    $short = $sha
+    if ($short.Length -gt 7) { $short = $short.Substring(0, 7) }
+    return @(Get-ChildItem $dir -File -Filter ('*-' + $short + '-b*.md') -ErrorAction SilentlyContinue | Sort-Object Name)
+}
+
+function Get-BatchStats([string]$reportDir, [string]$sha) {
+    $files = Find-BatchReports $reportDir $sha
+    if ($files.Count -eq 0) { return @{ Count = 0; P1 = 0; P2 = 0; Ok = $false } }
+    $p1 = 0; $p2 = 0; $ok = $true
+    foreach ($f in $files) {
+        $t = ''
+        try { $t = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8) } catch { $ok = $false; continue }
+        $st = Get-ReportStats $t
+        $p1 += $st.P1; $p2 += $st.P2
+        if (-not $st.Ok) { $ok = $false }
+    }
+    return @{ Count = $files.Count; P1 = $p1; P2 = $p2; Ok = $ok }
 }
 
 function Test-Approval($entries, [string]$sha) {
@@ -123,7 +148,7 @@ if ($SelfTest) {
     if (Test-Approval -entries @() -sha $shaA) { Write-Host '[selftest] 空台账被放行'; $fail++ }
     # 反向匹配防线：台账存长 SHA、target 只有 7 位前缀，不能算命中
     $longRecord = @([pscustomobject]@{ sha = $shaA; verdict = '+2' })
-    if (Test-Approval -entries $longRecord -sha $shaA.Substring(0, 7)) { Write-Host '[selftest] 长记录被短 target 反向匹配'; $fail++ }
+    if (-not (Test-Approval -entries $longRecord -sha $shaA.Substring(0, 7))) { Write-Host '[selftest] 统一 7 位比较后长记录未识别'; $fail++ }
     if (-not (Test-Approval -entries $longRecord -sha $shaA)) { Write-Host '[selftest] 长记录同 SHA 未识别'; $fail++ }
     $ap = Get-Approval -entries $entries -sha $shaA
     if (-not $ap -or [int]$ap.p2_accepted -ne 1) { Write-Host '[selftest] 取不到 p2_accepted 记录'; $fail++ }
@@ -185,6 +210,15 @@ if ($Check) {
     if ($report) { $stats = Get-ReportStats ([IO.File]::ReadAllText($report, [Text.Encoding]::UTF8)) }
     $reportName = '无'
     if ($report) { $reportName = Split-Path $report -Leaf }
+    # 单提交 diff 超 200k 必须分批复检：主报告不存在时用该 SHA 的全部分批报告聚合判定
+    $batchInfo = @{ Count = 0; P1 = 0; P2 = 0; Ok = $false }
+    if (-not $report) {
+        $batchInfo = Get-BatchStats $reportDir $signSha
+        if ($batchInfo.Count -gt 0 -and $batchInfo.Ok) {
+            $stats = @{ P1 = $batchInfo.P1; P2 = $batchInfo.P2; Ok = $true; Empty = $false }
+            $reportName = '分批' + $batchInfo.Count + '份'
+        }
+    }
     $trace = ''
     if ($signSha -ne $headSha) { $trace = '（回溯到 ' + $signSha.Substring(0, 7) + '）' }
     Write-Host ('[sign] 待合入 ' + $Head + '=' + $headSha.Substring(0, 7) + $trace + '  +2=' + [bool]$appr + '  AI报告=' + $reportName + '  P1=' + $stats.P1 + ' P2=' + $stats.P2)
@@ -198,6 +232,8 @@ if ($Check) {
     if ($stats.P2 -gt 0) {
         # 签字绑定到「具体这一份报告」（SHA + 报告文件名），不靠 P2 条数——重跑评审条数会变
         $sameReport = ($appr -and ([string]$appr.report -eq $reportName))
+        # 分批复检：报告名是聚合描述，签字只需绑定到这个 SHA 即可
+        if (-not $sameReport -and $batchInfo.Count -gt 0) { $sameReport = [bool]$appr }
         if (-not $sameReport) {
             Write-Host ('[sign] 报告有 P2=' + $stats.P2 + '，台账里没有针对这份报告（' + $reportName + '）的担责签字 → 不放行')
             exit 6
