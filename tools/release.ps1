@@ -22,10 +22,10 @@ if (-not $SkipBuild) {
     Write-Host '[1/6] 构建客户端'
     $out = Join-Path $env:TEMP ('gta6-release-' + $Version)
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }
-    dotnet publish (Join-Path $repo 'src\GTA6Box.Client.App\GTA6Box.Client.App.csproj') -c Release -r win-x64 `
-        --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+    dotnet publish (Join-Path $repo 'src\GTA6Box.Shell.Wpf\GTA6Box.Shell.Wpf.csproj') -c Release -r win-x64 `
+        --self-contained true -p:PublishSingleFile=true `
         -p:IncludeNativeLibrariesForSelfExtract=true -o $out --nologo -v q | Out-Null
-    Copy-Item (Join-Path $out 'gta6box-shell.exe') $dist -Force
+    Copy-Item (Join-Path $out 'gta6box-shell-wpf.exe') $dist -Force
 }
 $ver = (Get-Item $dist).VersionInfo.ProductVersion
 if ($ver -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{4}$') { throw "客户端版本号不合法: $ver" }
