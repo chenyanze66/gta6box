@@ -1,4 +1,4 @@
-﻿using GTA6Box.Core;
+using GTA6Box.Core;
 
 namespace GTA6Box.Client.Core;
 
@@ -274,6 +274,10 @@ public sealed class UpdateClient
 
     private static string? DetectVendor()
     {
+        // PCI 优先：卡名可能被改过（本机实读：name 写 GTX 1050 Ti，PCI 却是 ven_10de&dev_2f04 = 50 系）
+        var pci = GpuPci.Read();
+        if (pci is not null && pci.Vendor.Length > 0) return pci.Vendor;
+
         var gpu = (ApiClient.GpuText ?? Environment.GetEnvironmentVariable("GTA6BOX_GPU") ?? string.Empty).ToLowerInvariant();
         if (gpu.Contains("nvidia") || gpu.Contains("geforce") || gpu.Contains("rtx") || gpu.Contains("gtx")) return "nvidia";
         if (gpu.Contains("amd") || gpu.Contains("radeon")) return "amd";

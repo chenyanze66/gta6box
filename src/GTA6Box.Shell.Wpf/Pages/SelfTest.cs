@@ -188,6 +188,10 @@ public static class SelfTest
         catch (Exception ex) { fails++; log.Add("[CACHE] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += UpdateScheduleAssert.Run(log); }
         catch (Exception ex) { fails++; log.Add("[UPD] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += VramDetectAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[VRAM] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += GpuPciAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[GPU] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += CrashGuardAssert.Run(log); }
         catch (Exception ex) { fails++; log.Add("[UI] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += ManifestWritableAssert.Run(log); }
