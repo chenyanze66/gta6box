@@ -908,7 +908,7 @@ def extracting_now(now: float | None = None) -> list[dict[str, Any]]:
 
 
 def heartbeat(device_id: str, running: bool, client_ver: str | None = None,
-              payload_ver: str | None = None) -> dict[str, Any]:
+              payload_ver: str | None = None, shell: str | None = None) -> dict[str, Any]:
     """心跳顺便判断更新：需要就更早排队、更早开始，不必等 5 分钟轮询。"""
     now = time.time()
     latest = _latest_version()
@@ -919,6 +919,8 @@ def heartbeat(device_id: str, running: bool, client_ver: str | None = None,
             c.execute("UPDATE devices SET client_ver=? WHERE id=?", (client_ver, device_id))
         if payload_ver is not None:
             c.execute("UPDATE devices SET payload_ver=? WHERE id=?", (payload_ver, device_id))
+        if shell:
+            c.execute("UPDATE devices SET shell=? WHERE id=?", (shell, device_id))
         if not running:
             # 客户端退出/崩溃上报：立刻把名额让出来，别让下一台等 10 分钟
             c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, last_progress=NULL, "
@@ -1053,9 +1055,8 @@ def devices_page(q: str | None, ver: str | None, status: str | None, page: int, 
     for row in rows:
         st = _status(row, latest, now, lasts.get(row["id"]))
         # 一个版本 = 客户端 + 运行环境，缺一样都算没更新完
-        if (st == "已完成" and client_latest
-                and (row["client_ver"] or "") != client_latest):
-            st = "排队"
+        # 壳版本与 payload 版本解耦：这里不再因 client_ver 不同把已完成改判"排队"
+        # （旧逻辑会让所有换了壳的设备永远显示"排队"，且覆盖率被清零）
         prog = None
         prog = None
         if owner and row["id"] == owner:
@@ -1076,6 +1077,7 @@ def devices_page(q: str | None, ver: str | None, status: str | None, page: int, 
             "last_seen": row["last_seen"],
             "age": round(now - (row["last_seen"] or 0)),
             "client_ver": row["client_ver"] or "",
+            "shell": (row["shell"] or "") if "shell" in row.keys() else "",
             "diag_at": row["diag_at"],
             "note": row["note"] or "",
             # 程序是否在运行：以心跳为准，超过 12 分钟没心跳就当已退出
@@ -1158,9 +1160,9 @@ def overview(latest: str | None, total_bytes: int, rate_kbps: int,
             "WHERE uninstalled_at IS NOT NULL ORDER BY uninstalled_at DESC LIMIT 5").fetchall()
 
     total = len(devices)
-    updated = sum(1 for d in devices
-                  if latest and d["payload_ver"] == latest
-                  and (not client_latest or (d["client_ver"] or "") == client_latest))
+    updated = sum(1 for d in devices if latest and d["payload_ver"] == latest)
+    client_current = sum(1 for d in devices
+                         if client_latest and (d["client_ver"] or "") == client_latest)
     # 程序在跑的设备数（12 分钟内有心跳）
     app_running = sum(1 for d in devices
                       if d["app_running"] and (now - (d["app_seen"] or 0)) < 360)
@@ -1181,6 +1183,8 @@ def overview(latest: str | None, total_bytes: int, rate_kbps: int,
         "updated": updated,
         "pending": pending_count,
         "coverage": round(updated * 100.0 / total, 1) if total else 0.0,
+        "client_current": client_current,
+        "client_stale": max(0, total - client_current),
         "app_running": app_running,
         "uninstalled": uninstalled,
         "uninstalled_7d": uninstalled_7d,
