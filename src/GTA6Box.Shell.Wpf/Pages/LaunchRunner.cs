@@ -191,6 +191,8 @@ public sealed class LaunchRunner
             {
                 Set(LaunchState.Failed, "启动失败：启动器返回 " + ExitCode + "，具体原因看日志最后一行");
                 RecordSession(span, "异常退出（返回 " + ExitCode + "）");
+                // 自动取证上报：退出码 + play.log 尾部 200 行 + 关键环境（MFG 实际值/组件版本/驱动/显存档位）
+                LaunchFailReport.Send(_root, ExitCode.Value, "launcher_return");
             }
             return;
         }
