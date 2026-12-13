@@ -90,7 +90,7 @@ if (-not $urlLeaf) { throw '取不到 client.url，无法确定 /c/ 里的壳文
 if ($urlLeaf -notmatch '^[A-Za-z0-9._-]+$') { throw ('client.url 文件名含非法字符，拒绝拼进远端命令：' + $urlLeaf) }
 $remoteLeaf = $urlLeaf
 Write-Host ('     /c/ 壳文件名（取自 manifest client.url）：' + $remoteLeaf)
-$lnCmd = 'test -f ' + $clientDir + '/' + $remoteLeaf + ' && ln -f ' + $clientDir + '/' + $remoteLeaf + ' ' + $SiteFiles + '/GTA6Box.exe && chmod 644 ' + $SiteFiles + '/GTA6Box.exe && stat -c "%s bytes %n" ' + $SiteFiles + '/GTA6Box.exe'
+$lnCmd = 'test -f ' + $clientDir + '/' + $remoteLeaf + ' && ln -f ' + $clientDir + '/' + $remoteLeaf + ' ' + $SiteFiles + '/GTA6Box.exe && chmod 644 ' + $SiteFiles + '/GTA6Box.exe && stat -c %s ' + $SiteFiles + '/GTA6Box.exe'
 Write-Host ('     硬链接：' + $clientDir + '/' + $remoteLeaf + ' -> ' + $SiteFiles + '/GTA6Box.exe')
 $eapSite = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
