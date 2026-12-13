@@ -53,8 +53,11 @@ if ($Promote) {
         Pop-Location
         exit 5
     }
+    $eapRel = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     git checkout release
     git merge --no-ff test -m ('release: 合入 test（' + (Get-Date -Format 'yyyy-MM-dd HH:mm') + '）')
+    $ErrorActionPreference = $eapRel
     if ($Push) { Invoke-GatePush @('release') }
     Pop-Location
     Write-Host '[gate] 已合并 test → release'
@@ -157,13 +160,22 @@ if ($dirtyNow.Count -gt 0) {
     Pop-Location
     exit 6
 }
+# git 把 "Switched to branch ..." 写到 stderr，在 $ErrorActionPreference='Stop' 下会被当成
+# 终止错误把脚本打断（表现为"门禁跑完四项却什么都没合并"）。这里只认退出码，不看 stderr。
+$eapGit = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 git checkout $To
-if ($LASTEXITCODE -ne 0) { Write-Host '[gate] 切到目标分支失败，未合并'; Pop-Location; exit 6 }
+$coRc = $LASTEXITCODE
+if ($coRc -ne 0) { $ErrorActionPreference = $eapGit; Write-Host '[gate] 切到目标分支失败，未合并'; Pop-Location; exit 6 }
 git merge --no-ff $From -m ('merge: ' + $From + ' → ' + $To + '（流水线+AI复检通过 ' + (Get-Date -Format 'yyyy-MM-dd HH:mm') + '）')
-if ($LASTEXITCODE -ne 0) {
+$mergeRc = $LASTEXITCODE
+$ErrorActionPreference = $eapGit
+if ($mergeRc -ne 0) {
     Write-Host '[gate] 合并失败（冲突或脏工作区），已回退到源分支，未推送'
+    $ErrorActionPreference = 'Continue'
     git merge --abort 2>$null | Out-Null
     git checkout $From 2>$null | Out-Null
+    $ErrorActionPreference = $eapGit
     Pop-Location
     exit 6
 }
