@@ -26,8 +26,20 @@ function Invoke-GatePush([string[]]$Refs) {
     }
     [IO.File]::WriteAllText($guard, ($lines -join [string][char]10), (New-Object Text.ASCIIEncoding))
     try {
-        & git push origin @Refs
-        if ($LASTEXITCODE -ne 0) { throw ('git push 失败，退出码 ' + $LASTEXITCODE) }
+        # 只认退出码。git 会把远端 banner、进度、"Switched to branch" 这类正常信息写到 stderr，
+        # 在 $ErrorActionPreference='Stop' 下会被当成终止错误把脚本打断。同一类毛病今天踩了三次：
+        # 冒烟（af7526c）、checkout（56c98ac）、本处 push。stderr 内容只落日志，绝不参与成败判定。
+        $eapPush = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $pushOut = & git push origin @Refs 2>&1 | Out-String
+        $pushRc = $LASTEXITCODE
+        $ErrorActionPreference = $eapPush
+        if ($pushOut.Trim()) {
+            foreach ($ln in ($pushOut -split "`n")) {
+                if ($ln.Trim()) { Write-Host ('[gate][push] ' + $ln.TrimEnd()) }
+            }
+        }
+        if ($pushRc -ne 0) { throw ('git push 失败，退出码 ' + $pushRc + '（上面 [gate][push] 打的是远端原话，据此判因）') }
     } finally {
         Remove-Item $guard -Force -ErrorAction SilentlyContinue
     }
@@ -179,6 +191,37 @@ if ($mergeRc -ne 0) {
     Pop-Location
     exit 6
 }
-if ($Push) { Invoke-GatePush @($To) }
+if ($Push) {
+    # 两条线一起推：只推 $To 会让 dev 永远留在本地，仓库两条线悄悄不同步。
+    # 去重：$From 与 $To 相同（如 -From test -To test）时，重复 refspec 会让 push 直接失败。
+    $pushRefs = @(@($From, $To) | Select-Object -Unique)
+    Invoke-GatePush $pushRefs
+
+    # 收尾自检：四道门全绿之后，本地两条线与 origin 的 SHA 必须逐一相等；
+    # 任何一对不等就响亮失败并打印两条线 SHA，绝不静默返回 0。
+    $eapChk = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $bad = @()
+    foreach ($n in @($From, $To)) {
+        $lSha = (git rev-parse --verify ('refs/heads/' + $n) 2>$null | Out-String).Trim()
+        # 远端取真值：ls-remote 直接问服务器，不用本地 remote-tracking 缓存，
+        # 否则 push 成功后缓存滞后会把成功误判成"不同步"。
+        $rRaw = (git ls-remote origin ('refs/heads/' + $n) 2>$null | Out-String).Trim()
+        $rSha = if ($rRaw) { ($rRaw -split '\s+')[0] } else { '' }
+        $lShort = if ($lSha.Length -ge 7) { $lSha.Substring(0, 7) } elseif ($lSha) { $lSha } else { '(无)' }
+        $rShort = if ($rSha.Length -ge 7) { $rSha.Substring(0, 7) } elseif ($rSha) { $rSha } else { '(无)' }
+        $ok = ($lSha -and $rSha -and $lSha -eq $rSha)
+        Write-Host ('[gate] 收尾自检 ' + $n.PadRight(5) + ' 本地 ' + $lShort + ' / origin ' + $rShort + '  ' + $(if ($ok) { '一致' } else { '不一致' }))
+        if (-not $ok) { $bad += ($n + '(本地=' + $lShort + ' 远端=' + $rShort + ')') }
+    }
+    $ErrorActionPreference = $eapChk
+    if ($bad.Count -gt 0) {
+        Write-Host '[gate] 收尾自检失败：本地与远端不同步，仓库两条线已经分家'
+        Write-Host ('[gate] ' + ($bad -join ' ; '))
+        Pop-Location
+        exit 10
+    }
+    Write-Host ('[gate] 收尾自检通过：' + $From + ' / ' + $To + ' 本地与 origin SHA 一致')
+}
 Pop-Location
 Write-Host ('[gate] 已合并 ' + $From + ' → ' + $To)
