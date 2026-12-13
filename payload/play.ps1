@@ -54,6 +54,56 @@ if ($vramMb -le 0) { $vramMb = 8192 }   # 全都读不到时按 8G 处理，避�
 # 否则 7800XT/6800XT 这类 16G 卡会被误判成 4G → 锁 30 + Series S
 if (-not $isNvidia -and $vramMb -lt 8192) { $vramMb = 12288 }
 
+# === MFG 解锁器判据：按显卡架构，不按显存 ===
+# 内核事实（larp.exe 内嵌字符串）：LARP_MFG_UNLOCKER=1 在 Ada/Blackwell（RTX 40/50）是内置原生多倍帧生成，
+# 不需要外挂 DLL；Turing/Ampere（RTX 20/30）必须外挂 mfg\winmm.dll，而它会 detour NGX，让 DLSS 超分报
+# 0xBAD00004（帧生成与超分只能二选一）；Pascal 及更早没有 Tensor Core，任何解锁器都无解。
+# 按显存判会判错：8GB 的 40/50 系只是碰巧命中、3050 白设一条永远加载不上的 env、1050Ti 根本无解。
+#region MFG-DECISION
+function Get-MfgUnlockerDecision {
+    param([bool]$IsNvidia, [string]$ArchName, [string]$GpuName)
+    $arch = ''
+    if ($ArchName) { $arch = $ArchName.Trim().ToLowerInvariant() }
+    $name = ''
+    if ($GpuName) { $name = $GpuName.Trim() }
+    $verdict = ''
+    if (-not $IsNvidia) { $verdict = 'off:not-nvidia' }
+    elseif ($arch -match 'blackwell|ada') { $verdict = 'on:builtin-native' }
+    elseif ($arch -match 'ampere|turing|volta') { $verdict = 'off:needs-external-dll-conflicts-with-dlss-sr' }
+    elseif ($arch -match 'pascal|maxwell|kepler|fermi') { $verdict = 'off:no-tensor-cores' }
+    else {
+        # 拿不到架构字段时才退回型号判断；两边都认不出就按"不给"处理
+        if ($name -match 'RTX\s*[45]0\d{2}') { $verdict = 'on:builtin-native-byname' }
+        elseif ($name -match 'RTX\s*[23]0\d{2}') { $verdict = 'off:needs-external-dll-byname' }
+        elseif ($name -match 'RTX\s*A\d{4}') { $verdict = 'off:ampere-professional-byname' }
+        elseif ($name -match 'GTX\s*1[06]\d{2}') { $verdict = 'off:no-tensor-cores-byname' }
+        else { $verdict = 'off:unknown-arch' }
+    }
+    return [pscustomobject]@{
+        Enable = $verdict.StartsWith('on:')
+        Reason = $verdict
+        Arch   = $arch
+        Gpu    = $name
+    }
+}
+#endregion MFG-DECISION
+
+$nvArch = ''
+$nvGpuName = ''
+if ($isNvidia) {
+    try {
+        foreach ($__line in (& nvidia-smi -q 2>$null)) {
+            if ($__line -match '^\s*Product Architecture\s*:\s*(.+)$') {
+                if ($Matches[1].Trim() -ne 'N/A') { $nvArch = $Matches[1].Trim() }
+            } elseif ($__line -match '^\s*Product Name\s*:\s*(.+)$' -and -not $nvGpuName) {
+                $nvGpuName = $Matches[1].Trim()
+            }
+        }
+    } catch { }
+}
+$mfg = Get-MfgUnlockerDecision -IsNvidia $isNvidia -ArchName $nvArch -GpuName $nvGpuName
+Write-Host ('MFG_UNLOCKER: enable=' + $mfg.Enable + ' reason=' + $mfg.Reason + ' arch=' + $(if ($mfg.Arch) { $mfg.Arch } else { '-' }) + ' gpu=' + $(if ($mfg.Gpu) { $mfg.Gpu } else { '-' }))
+
 # 不锁帧：给官方允许的最高值 1000（等价于不限制，机器能跑多少跑多少）
 $fpsCap = 1000
 $useS = ($vramMb -le 8192)
@@ -237,7 +287,10 @@ $env:LARP_TRAINER = '1'
 # 帧率交给 settings.ini 的 frame_rate（60）：帧生成 4x 才有意义（60 → 240 呈现）
 # 之前写死 0（不设上限）会盖掉设置里的 60，帧生成看起来等于没开
 $env:LARP_FRAME_RATE = [string]$fpsCap
-if ($vramMb -le 8192) { $env:LARP_MFG_UNLOCKER = '1' }
+# 帧生成解锁器：判据在上面的 Get-MfgUnlockerDecision（按架构）。不给时必须清掉，
+# 免得用户环境里残留旧值把 30 系的 DLSS 超分搞挂。
+if ($mfg.Enable) { $env:LARP_MFG_UNLOCKER = '1' }
+else { Remove-Item Env:LARP_MFG_UNLOCKER -ErrorAction SilentlyContinue }
 
 $larpArgs = @('run', ('"' + $title + '"'), '--execute')
 if ($useS) { $larpArgs += @('--console', 'series-s') }

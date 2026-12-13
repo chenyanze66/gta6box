@@ -171,33 +171,8 @@ public partial class UpdatePage : UserControl
     /// </summary>
     private async Task TryStageShellAsync()
     {
-        try
-        {
-            // 门禁/自测必须彻底离线：GTA6BOX_UITEST 下设了就不碰网络。
-            // 只有断言要验这条链时才用 GTA6BOX_SHELL_STAGE_ALLOW=1 显式打开（那时 ApiClient 指向本地 mock）。
-            var uiTest = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GTA6BOX_UITEST"));
-            var allowed = Environment.GetEnvironmentVariable("GTA6BOX_SHELL_STAGE_ALLOW") == "1";
-            if (uiTest && !allowed)
-            {
-                ShellUpdater.Log(Root, "shell_stage_skip=uitest");
-                return;
-            }
-
-            var cfg = AppConfig.Load(Root);
-            using var api = new ApiClient(cfg.Server, TimeSpan.FromSeconds(10));
-            var m = await api.LatestAsync(CancellationToken.None);
-            var client = m?.Client;
-            if (client is null) { ShellUpdater.Log(Root, "shell_stage_skip=no_client"); return; }
-
-            var deviceId = DeviceIdentity.Load(Path.Combine(Root, "data", "device.json")).DeviceId;
-            var hit = ShellUpdater.WpfRolloutHit(client.WpfRollout, deviceId);
-            var localOn = Environment.GetEnvironmentVariable("GTA6BOX_NEW_UI") != "0";
-            var url = ShellUpdater.AbsUrl(cfg.Server, client.Url);
-            var ok = ShellUpdater.TryFromLatest(Root, hit, localOn, url, client.Sha256, client.Version);
-            ShellUpdater.Log(Root,
-                $"shell_stage hit={hit} bucket={ShellUpdater.BucketOf(deviceId)} local={localOn} ok={ok} ver={client.Version}");
-        }
-        catch (Exception ex) { ShellUpdater.Log(Root, "shell_stage_error=" + ex.GetType().Name); }
+        // 逻辑统一在 ShellUpdateCheck（后台定时器走的也是同一条），这里只是"更新页这条入口"。
+        await ShellUpdateCheck.RunOnceAsync(Root, "update_page").ConfigureAwait(false);
     }
 
     private static bool SameVersion(string a, string b) =>

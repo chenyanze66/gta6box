@@ -122,6 +122,8 @@ public partial class App : Application
         }
 
         Probe("[startup] printroot_path=" + (_printRootPath ?? "(null)") + " shot=" + (_shotPath ?? "(null)") + " selftest=" + (_selftestPath ?? "(null)"));
+        // 告诉 MainWindow：这次走 --selftest，别再跑界面自测那一套（两套会互相切页，制造假红）
+        if (_selftestPath is not null) Environment.SetEnvironmentVariable("GTA6BOX_SELFTEST_MODE", "1");
         if (_exitAfterMs > 0) Probe("[startup] exit_after_ms=" + _exitAfterMs + " path=ExitApp");
         // --print-root：只输出推断出的安装根后退出（门禁验"不传 --root 时 root = exe 所在目录"）
         if (!string.IsNullOrWhiteSpace(_printRootPath))
@@ -324,10 +326,11 @@ public partial class App : Application
         if (!gateMode && _selftestPath is null && _shotPath is null)
         {
             try { Pages.ShellHeartbeat.Start(_root); } catch { }
+            // 自动检查更新（旧壳有、新壳之前没有）：启动 30 秒后一次 + 每 5 分钟一次，游戏运行中跳过
+            try { Pages.UpdateScheduler.Start(_root); } catch { }
         }
 
-        if (_selftestPath is not null) { RunSelfTest(_selftestPath); return; }
-        // --tray（开机自启）：只进托盘，不弹窗打扰；用户点托盘图标再打开
+        if (_selftestPath is not null) { RunSelfTest(_selftestPath); return; }        // --tray（开机自启）：只进托盘，不弹窗打扰；用户点托盘图标再打开
         if (_startHidden && _shotPath is null) { _window.HideToTray(); return; }
         if (_shotPath is null && !gateMode) WindowRounding.BringToFront(_window);   // 起来要置前，否则被别的窗口盖住像"没反应"
     }
@@ -709,9 +712,22 @@ public partial class App : Application
                 if (peer.GetPattern(PatternInterface.Invoke) is not IInvokeProvider inv)
                 { Check($"nav-{i} 支持 Invoke 模式", false); continue; }
 
-                inv.Invoke();                       // 与真人点击走同一条 Click 链路
-                await Task.Delay(150);
-                Check($"nav-{i} 点击后切页", win.CurrentIndex == i, $"CurrentIndex={win.CurrentIndex}");
+                try { inv.Invoke(); }                 // 与真人点击走同一条 Click 链路
+                catch (Exception navEx)
+                {
+                    // 页面构造抛异常会被 CrashGuard 吃掉（Handled=true），断言只看得到"没切页"，
+                    // 这里必须把异常本身记下来，否则永远查不到真正原因。
+                    lines.Add($"INFO  nav-{i} Invoke 抛异常 {navEx.GetType().Name}: {navEx.Message}");
+                }
+                // **不许固定 delay 再读**：Select() 里要建页面，页面 Loaded 里还有活（体检/枚举/布局），
+                // 固定 150ms 读到的是中间态——实测同一产物两次跑出 0 / 5 / 1 三种值，
+                // 被当成"导航坏了"报上来一次。改成轮询等到位，超时才算失败。
+                var swNav = System.Diagnostics.Stopwatch.StartNew();
+                while (swNav.ElapsedMilliseconds < 3000 && win.CurrentIndex != i)
+                    await Task.Delay(50);
+                Check($"nav-{i} 点击后切页", win.CurrentIndex == i,
+                      $"CurrentIndex={win.CurrentIndex}（等待 {swNav.ElapsedMilliseconds}ms）"
+                      + $" Page={win.PageHostType} Title={win.PageTitleForTest}");
             }
 
             // 命中测试前把自己置顶：否则 WindowFromPoint 返回的是恰好压在上面的别的窗口，
@@ -739,8 +755,17 @@ public partial class App : Application
 
             // 真鼠标点击：SetCursorPos + mouse_event 产生一条与真人完全相同的输入，
             // 比 PostMessage 可信（posted 消息 WPF 会校验光标位置，容易被忽略）。
+            // **但门禁壳被挪到屏幕外（Left=-20000）+ Opacity=0**：这时屏幕坐标点击会落到别的窗口或
+            // 错位到相邻按钮上（实测点 nav-2 得到 CurrentIndex=3），所以这一条只在窗口可见时判分，
+            // 屏幕外只记 INFO——不能用它给"门禁能不能点"下结论，UIA Invoke 那条才是判据。
             var target = FindNavButton(win, "nav-2");
-            if (target is not null)
+            bool offscreenWindow = win.Left < -10000 || win.Opacity <= 0.01;
+            if (target is not null && offscreenWindow)
+            {
+                lines.Add($"INFO  坐标点击 nav-2（门禁壳在屏幕外 / Opacity=0，鼠标坐标点击不适用，不计分）" +
+                          $"CurrentIndex={win.CurrentIndex}");
+            }
+            else if (target is not null)
             {
                 var c = target.TranslatePoint(new Point(target.ActualWidth / 2, target.ActualHeight / 2), win);
                 var spt = win.PointToScreen(c);
@@ -823,6 +848,7 @@ public partial class App : Application
     {
         // 退出上报 running=false（旧壳同口径）：先报再拆托盘，发不出去也不拦退出
         if (!_gateMode) { try { Pages.ShellHeartbeat.StopAndReportExit(); } catch { } }
+        try { Pages.UpdateScheduler.Stop(); } catch { }
         _tray?.Dispose();
         // 只有真正持有互斥的进程才能 Release，否则抛 ApplicationException
         if (_ownsMutex)
