@@ -35,8 +35,29 @@ internal static class ShellUpdateCheck
     /// <summary>检查一次。返回是否落了 pending；跳过与失败都返回 false，且都留痕。</summary>
     public static async Task<bool> RunOnceAsync(string root, string reason = "manual")
     {
+        // 单飞：首查还在下 148MB 时，第 5 分钟的 tick 不许再起一份下载
+        if (System.Threading.Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        {
+            ShellUpdater.Log(root, "shell_stage_skip=busy reason=" + reason);
+            return false;
+        }
         try
         {
+            return await RunCoreAsync(root, reason).ConfigureAwait(false);
+        }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _busy, 0);
+        }
+    }
+
+    private static int _busy;
+
+    private static async Task<bool> RunCoreAsync(string root, string reason)
+    {
+        try
+        {
+            ShellUpdater.Log(root, "check_enter reason=" + reason + " thread=" + Environment.CurrentManagedThreadId);
             // ① 门禁/自测彻底离线（最先判，任何情况都不碰网络）。
             //    Override 非空说明断言注入了自己的实现（本身就是离线 mock），不受这条短路影响。
             var uiTest = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GTA6BOX_UITEST"));
@@ -57,9 +78,13 @@ internal static class ShellUpdateCheck
             if (Override is not null) { Runs++; return await Override(root).ConfigureAwait(false); }
 
             Runs++;
+            ShellUpdater.Log(root, "check_step=config");
             var cfg = AppConfig.Load(root);
+            ShellUpdater.Log(root, "check_step=api_new server=" + cfg.Server);
             using var api = new ApiClient(cfg.Server, TimeSpan.FromSeconds(10));
+            ShellUpdater.Log(root, "check_step=latest_begin");
             var m = await api.LatestAsync(CancellationToken.None).ConfigureAwait(false);
+            ShellUpdater.Log(root, "check_step=latest_done has_client=" + (m?.Client is not null));
             var client = m?.Client;
             if (client is null) { ShellUpdater.Log(root, "shell_stage_skip=no_client reason=" + reason); return false; }
 

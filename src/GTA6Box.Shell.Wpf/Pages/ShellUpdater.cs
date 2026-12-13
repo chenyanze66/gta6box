@@ -175,21 +175,54 @@ public static class ShellUpdater
             ClientLogOnce(root, "shell_update_skipped=no_url_or_sha");
             return false;
         }
+
+        // 已经有 pending 且文件还在、sha 对得上 → **别再下一遍**。
+        // 自动检查是每 5 分钟一次，下载 148MB 要 6–12 分钟，不拦就会反复下一整包、把用户带宽打满。
+        try
+        {
+            var existing = ReadPending(root);
+            if (existing is not null && File.Exists(existing.Path) &&
+                string.Equals(Sha256Of(existing.Path), existing.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                Log(root, "shell_stage_skip=pending_exists ver=" + existing.Version);
+                return true;
+            }
+        }
+        catch { }
+
         try
         {
             Directory.CreateDirectory(TempDir);
             var dst = System.IO.Path.Combine(TempDir, "GTA6Box.exe.new");
+            // 下载阶段必须有日志：真机上"没有日志"被当成"没触发"，实际它正在下 148MB（实测 18MB 时被当成没动）
+            Log(root, "shell_download_begin ver=" + version + " url=" + shellUrl);
             using (var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) })
             using (var resp = http.GetAsync(shellUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
             {
-                if (!resp.IsSuccessStatusCode) { Report(root, "download_failed"); return false; }
+                if (!resp.IsSuccessStatusCode)
+                {
+                    Log(root, "shell_download_fail status=" + (int)resp.StatusCode);
+                    Report(root, "download_failed");
+                    return false;
+                }
                 using var fs = File.Create(dst);
                 resp.Content.CopyToAsync(fs).GetAwaiter().GetResult();
             }
+            try
+            {
+                var len = new FileInfo(dst).Length;
+                Log(root, "shell_download_done bytes=" + len);
+            }
+            catch { }
             // 校验交给 StagePending（统一一处，别自己再算一遍）
             return StagePending(root, dst, expectedSha, version);
         }
-        catch { Report(root, "download_failed"); return false; }
+        catch (Exception dlEx)
+        {
+            Log(root, "shell_download_fail error=" + dlEx.GetType().Name);
+            Report(root, "download_failed");
+            return false;
+        }
     }
 
     /// <summary>

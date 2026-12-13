@@ -38,13 +38,32 @@ internal static class UpdateScheduler
         _root = root;
         Stop();
 
+        // 诊断留痕：真机上报"90 秒零触发"时，这三行能一次说清停在哪一步
+        try
+        {
+            ShellUpdater.Log(root,
+                $"scheduler_start first={firstMs} loop={intervalMs}"
+                + $" thread={Environment.CurrentManagedThreadId}"
+                + $" uiThread={(System.Windows.Application.Current is null ? -1 : System.Windows.Application.Current.Dispatcher.Thread.ManagedThreadId)}");
+        }
+        catch { }
+
         var f = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(firstMs) };
-        f.Tick += async (_, _) => { f.Stop(); await RunAsync("startup").ConfigureAwait(false); };
+        f.Tick += async (_, _) =>
+        {
+            try { ShellUpdater.Log(_root, "scheduler_tick reason=startup"); } catch { }
+            f.Stop();
+            await RunAsync("startup").ConfigureAwait(false);
+        };
         _first = f;
         f.Start();
 
         var l = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(intervalMs) };
-        l.Tick += async (_, _) => await RunAsync("timer").ConfigureAwait(false);
+        l.Tick += async (_, _) =>
+        {
+            try { ShellUpdater.Log(_root, "scheduler_tick reason=timer"); } catch { }
+            await RunAsync("timer").ConfigureAwait(false);
+        };
         _loop = l;
         l.Start();
     }
@@ -62,8 +81,10 @@ internal static class UpdateScheduler
         try
         {
             var root = _root;
+            try { ShellUpdater.Log(root, "scheduler_run reason=" + reason + " root=" + (string.IsNullOrEmpty(root) ? "(empty)" : root)); } catch { }
             if (string.IsNullOrEmpty(root)) return;
             await Task.Run(() => ShellUpdateCheck.RunOnceAsync(root, reason)).ConfigureAwait(false);
+            try { ShellUpdater.Log(root, "scheduler_done reason=" + reason); } catch { }
         }
         catch { /* 后台任务永不许把壳搞崩 */ }
     }
