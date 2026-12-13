@@ -25,9 +25,12 @@ $old = if (Test-Path $gameFile) { (Get-Content $gameFile -TotalCount 1).Trim() }
 if ($old -ne $game) { $game | Set-Content -Encoding utf8 $gameFile; Write-Host ('游戏目录: ' + $game) }
 
 $vramMb = 0
+$vramSmi = 0
+$vramReg = 0
 try {
     if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-        $vramMb = [int]((& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim())
+        $vramSmi = [int]((& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim())
+        $vramMb = $vramSmi
     }
 } catch { }
 if ($vramMb -le 0) {
@@ -47,6 +50,22 @@ foreach ($__base in @('HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e3
         if ($__q -and $__q -gt $__regVram) { $__regVram = [int]($__q / 1MB) }
     }
 }
+# 显存第二源（只喂帧生成判据；档位/预算仍用上面的 $__regVram，本轮不动档位）：
+#   a) 只认 NVIDIA 适配器——同一台机的集显/别家卡不许算进来（本机集显 512MB 会被算成"第二源"）；
+#   b) byte 对 byte 比较——上面那段是拿 byte 与 MB 比，512MB 集显会把 12227MB 独显顶掉（已记 P1，暂不动）。
+$vramReg = 0
+$__regBytes = 0
+Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object {
+    $__q2 = (Get-ItemProperty $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
+    if ($__q2) {
+        $__desc = ''
+        try { $__desc = [string]((Get-ItemProperty $_.PSPath -Name 'DriverDesc' -ErrorAction SilentlyContinue).DriverDesc) } catch { }
+        if ($__desc -match 'NVIDIA') {
+            if ([int64]$__q2 -gt $__regBytes) { $__regBytes = [int64]$__q2 }
+        }
+    }
+}
+if ($__regBytes -gt 0) { $vramReg = [int][math]::Round($__regBytes / 1MB) }
 if ($__regVram -gt $vramMb) { $vramMb = $__regVram }
 if ($vramMb -le 0) { $vramMb = 8192 }   # 全都读不到时按 8G 处理，避免误锁 30
 
@@ -66,7 +85,7 @@ if (-not $isNvidia -and $vramMb -lt 8192) { $vramMb = 12288 }
 #      "hardware GPU scheduling"），Win10 默认关闭；读不到 / 值为 1 / 其它 一律按"没开"处理。
 #region MFG-DECISION
 function Get-MfgUnlockerDecision {
-    param([bool]$IsNvidia, [string]$ArchName, [string]$GpuName, [int]$VramMb = 0, [bool]$HagsOn = $false)
+    param([bool]$IsNvidia, [string]$ArchName, [string]$GpuName, [int]$VramMb = 0, [int]$VramSmi = 0, [int]$VramReg = 0, [bool]$HagsOn = $false)
     $arch = ''
     if ($ArchName) { $arch = $ArchName.Trim().ToLowerInvariant() }
     $name = ''
@@ -85,7 +104,10 @@ function Get-MfgUnlockerDecision {
         else { $verdict = 'off:unknown-arch' }
     }
     if ($verdict -eq 'arch-ok') {
-        if ($VramMb -le 8192) { $verdict = 'off:vram-le-8192' }
+        if ($VramSmi -le 0) { $verdict = 'off:vram-smi-absent' }
+        elseif ($VramReg -le 0) { $verdict = 'off:vram-reg-absent' }
+        elseif (($VramSmi -le 8192) -and ($VramReg -le 8192)) { $verdict = 'off:vram-le-8192' }
+        elseif (($VramSmi -le 8192) -or ($VramReg -le 8192)) { $verdict = 'off:vram-src-split' }
         elseif (-not $HagsOn) { $verdict = 'off:hags-off' }
         else { $verdict = 'on:builtin-native' }
     }
@@ -95,6 +117,8 @@ function Get-MfgUnlockerDecision {
         Arch   = $arch
         Gpu    = $name
         VramMb = $VramMb
+        VramSmi = $VramSmi
+        VramReg = $VramReg
         HagsOn = $HagsOn
     }
 }
@@ -134,6 +158,8 @@ $__stamp = Get-Date -Format 'yyyy-MM-ddTHH:mm:ss'
 $__envLines = @()
 $__envLines += ('[' + $__stamp + '] hags=' + $hagsState + ' (HwSchMode=' + $(if ($null -ne $hagsRaw) { $hagsRaw } else { 'absent' }) + ')')
 $__envLines += ('[' + $__stamp + '] tdr_delay=' + $(if ($null -ne $tdrRaw) { $tdrRaw } else { 'absent' }))
+$__bothGt = [string](($vramSmi -gt 8192) -and ($vramReg -gt 8192))
+$__envLines += ('[' + $__stamp + '] vram_sources smi=' + $vramSmi + ' reg=' + $vramReg + ' both_gt_8192=' + $__bothGt + ' reg_scan_raw=' + $__regVram)
 
 # gpu.txt 脏缓存诊断（A32：该文件永不失效，8151/8188 这些值被多台机器共用）——只读，不删不改用户文件
 $__installRoot = Split-Path (Split-Path $root -Parent) -Parent
@@ -155,8 +181,8 @@ $__envLines += ('[' + $__stamp + '] gpu_cache path=' + $__gpuTxt + ' mtime=' + $
 try { $__envLines | Add-Content -Path $__envLog -Encoding ascii -ErrorAction Stop } catch { }
 foreach ($__envLine in $__envLines) { Write-Host $__envLine }
 
-$mfg = Get-MfgUnlockerDecision -IsNvidia $isNvidia -ArchName $nvArch -GpuName $nvGpuName -VramMb $vramMb -HagsOn $hagsOn
-Write-Host ('MFG_UNLOCKER: enable=' + $mfg.Enable + ' reason=' + $mfg.Reason + ' arch=' + $(if ($mfg.Arch) { $mfg.Arch } else { '-' }) + ' gpu=' + $(if ($mfg.Gpu) { $mfg.Gpu } else { '-' }) + ' vram=' + $mfg.VramMb + ' hags=' + $mfg.HagsOn)
+$mfg = Get-MfgUnlockerDecision -IsNvidia $isNvidia -ArchName $nvArch -GpuName $nvGpuName -VramMb $vramMb -VramSmi $vramSmi -VramReg $vramReg -HagsOn $hagsOn
+Write-Host ('MFG_UNLOCKER: enable=' + $mfg.Enable + ' reason=' + $mfg.Reason + ' arch=' + $(if ($mfg.Arch) { $mfg.Arch } else { '-' }) + ' gpu=' + $(if ($mfg.Gpu) { $mfg.Gpu } else { '-' }) + ' vram=' + $mfg.VramMb + ' vram_smi=' + $mfg.VramSmi + ' vram_reg=' + $mfg.VramReg + ' hags=' + $mfg.HagsOn)
 
 # 不锁帧：给官方允许的最高值 1000（等价于不限制，机器能跑多少跑多少）
 $fpsCap = 1000
