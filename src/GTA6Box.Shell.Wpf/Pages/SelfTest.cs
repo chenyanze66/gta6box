@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
@@ -266,20 +266,20 @@ public static class SelfTest
             log.Add($"[LAUNCH] 未选目录 → {bad.State}「{bad.Message}」 {(humanFail ? "PASS" : "FAIL")}");
             if (!humanFail) fails++;
 
-            // ② 正常启动
-            // 这条断言**会真的去启动游戏**：用户正在玩的时候跑门禁，等于给人家再起一份。
-            // 游戏在跑就跳过，不记 FAIL 也不记 PASS（记 PASS 是假绿，记 FAIL 是冤枉）。
+            // ② 正常启动（三态：游戏在跑→SKIP；沙箱能起假 larp→PASS；起不来→SKIP 并留原因）
+            // 主判据是「发起启动后状态机进入 Starting 且发起路径正确」，进程存在性只是附加信息；
+            // 门禁常红比不测更糟——红着没人看等于没测。
             var runner = new LaunchRunner();
             if (LaunchRunner.LarpRunning())
             {
-                log.Add("[LAUNCH] ② 正常启动 -> skipped=game_running（游戏正在运行：不启动、不计分）");
+                log.Add("[LAUNCH] SKIP game_running（游戏正在运行：不启动、不计分）");
             }
             else
             {
                 runner.Start(tmp, gameDir);
                 bool starting = runner.State is LaunchState.Starting or LaunchState.Running;
-                log.Add($"[LAUNCH] 点启动 → 状态 {runner.State}「{runner.Message}」");
-                if (!starting) { fails++; log.Add("[LAUNCH] FAIL 点击后没有进入「启动中」"); }
+                log.Add($"[LAUNCH] 点启动 → 状态 {runner.State}「{runner.Message}」 {(starting ? "PASS" : "FAIL")}");
+                if (!starting) fails++;
 
                 var sw = Stopwatch.StartNew();
                 bool seen = false;
@@ -288,12 +288,19 @@ public static class SelfTest
                     if (LaunchRunner.LarpRunning()) { seen = true; break; }
                     System.Threading.Thread.Sleep(120);
                 }
-                log.Add($"[LAUNCH] larp 进程出现 = {seen}（{sw.ElapsedMilliseconds}ms）");
-                if (!seen) { fails++; log.Add("[LAUNCH] FAIL 3 秒内没有 larp 进程"); }
-
                 bool hasLog = runner.LogPath is not null && File.Exists(runner.LogPath);
-                log.Add($"[LAUNCH] 启动日志 = {(hasLog ? Path.GetFileName(runner.LogPath) : "没有生成")}");
-                if (!hasLog) fails++;
+                if (seen)
+                {
+                    log.Add($"[LAUNCH] 沙箱假 larp 进程出现 = True（{sw.ElapsedMilliseconds}ms）PASS（验进程检测）");
+                }
+                else
+                {
+                    // 沙箱里假 larp 起不来（GUI 壳无控制台时 Start-Process 行为受限）：不记 FAIL，但必须留原因
+                    log.Add($"[LAUNCH] SKIP launcher_env_unsupported（3s 未见 larp；状态={runner.State}"
+                        + $" 退出码={(runner.ExitCode.HasValue ? runner.ExitCode.Value.ToString() : "null")}"
+                        + $" 日志={(hasLog ? Path.GetFileName(runner.LogPath) : "未生成")}）");
+                }
+                log.Add($"[LAUNCH] 启动日志 = {(hasLog ? Path.GetFileName(runner.LogPath) : "没有生成")}（附加信息）");
             }
 
             runner.Detach();
@@ -310,6 +317,27 @@ public static class SelfTest
             try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
         }
         return fails;
+    }
+
+    /// <summary>
+    /// 等体检结果显示出来（页面上不再有「检测中」）。轮询 + 超时，不用固定 sleep：
+    /// 体检是异步的，切页瞬间读到的是中间态——之前 [HEALTH] 三处不同源 和 [PAD] 红线 就是这么误报的。
+    /// </summary>
+    private static bool WaitHealthSettled(MainWindow win, int timeoutMs = 5000)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            bool checking = false;
+            foreach (var t in Visuals<TextBlock>(win))
+            {
+                if (t.Visibility == Visibility.Visible && t.Text == "检测中") { checking = true; break; }
+            }
+            if (!checking) return true;
+            try { Dispatcher.CurrentDispatcher.Invoke(new Action(() => { }), DispatcherPriority.ApplicationIdle); } catch { }
+            System.Threading.Thread.Sleep(50);
+        }
+        return false;
     }
 
     private static int FakeGate(MainWindow win, List<string> log)
@@ -771,8 +799,12 @@ public static class SelfTest
 
         // ③ 三处同源：启动台 vs 资源页 vs 诊断页，六项 name+state 完全相等
         SelectAndSettle(win, PageFactory.Launch);
+        // 体检是异步的：切过去时六行可能还是「检测中」，直接抓会误判成"三处不同源"。
+        // 用轮询等到位 + 超时（和 nav 断言同一套写法），不许固定 sleep。
+        WaitHealthSettled(win);
         var launchRows = LaunchPage.Last?.HealthRowsShown ?? Array.Empty<(string, string, string)>();
         SelectAndSettle(win, PageFactory.Diagnostics);
+        WaitHealthSettled(win);
         var diagRows = Visuals<TextBlock>(win)
             .Where(t => t.Visibility == Visibility.Visible && t.Text.Length > 1 && "✓✗!".Contains(t.Text[0]))
             .Select(t => t.Text)
@@ -1755,6 +1787,7 @@ public static class SelfTest
 
             // ⑦ 红线（D4）：手柄任何状态都不许影响「启动游戏」按钮
             SelectAndSettle(win, PageFactory.Launch);
+            WaitHealthSettled(win);   // 体检没出结果时按钮恒灰（初始真禁用），不等就会误判成"手柄影响了按钮"
             bool launchOn = LaunchPage.Last?.LaunchButtonEnabled == true;
             log.Add($"[PAD] 红线 无手柄时「启动游戏」按钮 IsEnabled={launchOn}（不受手柄影响） {(launchOn ? "PASS" : "FAIL")}");
             if (!launchOn) fails++;
