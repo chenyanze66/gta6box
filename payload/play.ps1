@@ -25,9 +25,12 @@ $old = if (Test-Path $gameFile) { (Get-Content $gameFile -TotalCount 1).Trim() }
 if ($old -ne $game) { $game | Set-Content -Encoding utf8 $gameFile; Write-Host ('游戏目录: ' + $game) }
 
 $vramMb = 0
+$vramSmi = 0
+$vramReg = 0
 try {
     if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-        $vramMb = [int]((& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim())
+        $vramSmi = [int]((& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim())
+        $vramMb = $vramSmi
     }
 } catch { }
 if ($vramMb -le 0) {
@@ -40,13 +43,46 @@ if ($vramMb -le 0) {
 $isNvidia = [bool](Get-Command nvidia-smi -ErrorAction SilentlyContinue)
 # 12GB 及以上放开 60，其余锁 30（锁帧换帧时间稳定）
 # AMD 卡在 Windows 上 WMI AdapterRAM 常只报 4GB（32 位溢出），改读注册表 64 位值
-$__regVram = 0
+#region REG-VRAM
+# 注册表显存：唯一入口，全程按 byte 比较、最后一次折算 MB。
+# 历史 bug：原写法 if ($__q -gt $__regVram) { $__regVram = [int]($__q/1MB) } 是拿 byte 与已折算的 MB 比大小，
+# 本机 512MB 集显(536870912 byte) 会"赢过" 12227MB 独显(12820938752 byte)，结果变成 512；
+# 平时被 max(nvidia-smi, 注册表) 盖住，一旦 nvidia-smi 读不到，档位与预算就会按 512MB 走。
+function Get-RegVramMb {
+    param([object[]]$Adapters, [string]$Vendor = '')
+    $bytes = [int64]0
+    foreach ($a in $Adapters) {
+        if ($null -eq $a) { continue }
+        if ($Vendor) {
+            $d = ''
+            if ($a.Desc) { $d = [string]$a.Desc }
+            if ($d -notmatch $Vendor) { continue }
+        }
+        $b = [int64]$a.Bytes
+        if ($b -gt $bytes) { $bytes = $b }
+    }
+    if ($bytes -le 0) { return 0 }
+    return [int]([math]::Round($bytes / 1MB))
+}
+#endregion REG-VRAM
+
+# 收集注册表里的显示适配器（驱动名 + qwMemorySize 原始字节），供上面函数判定
+$__adapters = @()
 foreach ($__base in @('HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}', 'HKLM:\SYSTEM\CurrentControlSet\Control\Video')) {
-    Get-ChildItem $__base -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object {
-        $__q = (Get-ItemProperty $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
-        if ($__q -and $__q -gt $__regVram) { $__regVram = [int]($__q / 1MB) }
+    $__items = Get-ChildItem $__base -Recurse -Depth 2 -ErrorAction SilentlyContinue
+    foreach ($__it in $__items) {
+        $__q = (Get-ItemProperty $__it.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
+        if ($__q) {
+            $__desc = ''
+            try { $__desc = [string]((Get-ItemProperty $__it.PSPath -Name 'DriverDesc' -ErrorAction SilentlyContinue).DriverDesc) } catch { }
+            $__adapters += [pscustomobject]@{ Desc = $__desc; Bytes = [int64]$__q }
+        }
     }
 }
+# 档位/预算路径：全部适配器取最大。A 卡没有 nvidia-smi，这条路径必须包含别家卡，不能只认 NVIDIA
+$__regVram = Get-RegVramMb -Adapters $__adapters
+# 帧生成第二源：只认 NVIDIA 适配器（集显/别家卡不算第二源）
+$vramReg = Get-RegVramMb -Adapters $__adapters -Vendor 'NVIDIA'
 if ($__regVram -gt $vramMb) { $vramMb = $__regVram }
 if ($vramMb -le 0) { $vramMb = 8192 }   # 全都读不到时按 8G 处理，避免误锁 30
 
@@ -54,36 +90,53 @@ if ($vramMb -le 0) { $vramMb = 8192 }   # 全都读不到时按 8G 处理，避�
 # 否则 7800XT/6800XT 这类 16G 卡会被误判成 4G → 锁 30 + Series S
 if (-not $isNvidia -and $vramMb -lt 8192) { $vramMb = 12288 }
 
-# === MFG 解锁器判据：按显卡架构，不按显存 ===
+# === MFG 解锁器判据：架构 + 显存 + HAGS 三条件，任一不满足都不给 ===
 # 内核事实（larp.exe 内嵌字符串）：LARP_MFG_UNLOCKER=1 在 Ada/Blackwell（RTX 40/50）是内置原生多倍帧生成，
 # 不需要外挂 DLL；Turing/Ampere（RTX 20/30）必须外挂 mfg\winmm.dll，而它会 detour NGX，让 DLSS 超分报
 # 0xBAD00004（帧生成与超分只能二选一）；Pascal 及更早没有 Tensor Core，任何解锁器都无解。
-# 按显存判会判错：8GB 的 40/50 系只是碰巧命中、3050 白设一条永远加载不上的 env、1050Ti 根本无解。
+# 三条前置（2026-12-13 P0：Win10 + 8GB + 帧生成 三条件同时命中 → 0x887A0005 的推演）：
+#   1) 架构必须是 40/50 系（Ada/Blackwell），否则内置解锁器根本不生效；
+#   2) 显存必须 > 8192 MB：帧生成呈现链是 buffers=4、缓冲随倍数线性涨；档位表本来就把 8GB 锁在 2x，
+#      解锁器在 8GB 上的唯一效果是把我们锁死的 3x/4x 重新打开，收益 0、风险不为 0；
+#   3) 硬件加速 GPU 计划（HAGS）必须开着：帧生成的硬性要求（play.log 的 requirements 明写
+#      "hardware GPU scheduling"），Win10 默认关闭；读不到 / 值为 1 / 其它 一律按"没开"处理。
 #region MFG-DECISION
 function Get-MfgUnlockerDecision {
-    param([bool]$IsNvidia, [string]$ArchName, [string]$GpuName)
+    param([bool]$IsNvidia, [string]$ArchName, [string]$GpuName, [int]$VramMb = 0, [int]$VramSmi = 0, [int]$VramReg = 0, [bool]$HagsOn = $false)
     $arch = ''
     if ($ArchName) { $arch = $ArchName.Trim().ToLowerInvariant() }
     $name = ''
     if ($GpuName) { $name = $GpuName.Trim() }
     $verdict = ''
     if (-not $IsNvidia) { $verdict = 'off:not-nvidia' }
-    elseif ($arch -match 'blackwell|ada') { $verdict = 'on:builtin-native' }
+    elseif ($arch -match 'blackwell|ada') { $verdict = 'arch-ok' }
     elseif ($arch -match 'ampere|turing|volta') { $verdict = 'off:needs-external-dll-conflicts-with-dlss-sr' }
     elseif ($arch -match 'pascal|maxwell|kepler|fermi') { $verdict = 'off:no-tensor-cores' }
     else {
         # 拿不到架构字段时才退回型号判断；两边都认不出就按"不给"处理
-        if ($name -match 'RTX\s*[45]0\d{2}') { $verdict = 'on:builtin-native-byname' }
+        if ($name -match 'RTX\s*[45]0\d{2}') { $verdict = 'arch-ok' }
         elseif ($name -match 'RTX\s*[23]0\d{2}') { $verdict = 'off:needs-external-dll-byname' }
         elseif ($name -match 'RTX\s*A\d{4}') { $verdict = 'off:ampere-professional-byname' }
         elseif ($name -match 'GTX\s*1[06]\d{2}') { $verdict = 'off:no-tensor-cores-byname' }
         else { $verdict = 'off:unknown-arch' }
+    }
+    if ($verdict -eq 'arch-ok') {
+        if ($VramSmi -le 0) { $verdict = 'off:vram-smi-absent' }
+        elseif ($VramReg -le 0) { $verdict = 'off:vram-reg-absent' }
+        elseif (($VramSmi -le 8192) -and ($VramReg -le 8192)) { $verdict = 'off:vram-le-8192' }
+        elseif (($VramSmi -le 8192) -or ($VramReg -le 8192)) { $verdict = 'off:vram-src-split' }
+        elseif (-not $HagsOn) { $verdict = 'off:hags-off' }
+        else { $verdict = 'on:builtin-native' }
     }
     return [pscustomobject]@{
         Enable = $verdict.StartsWith('on:')
         Reason = $verdict
         Arch   = $arch
         Gpu    = $name
+        VramMb = $VramMb
+        VramSmi = $VramSmi
+        VramReg = $VramReg
+        HagsOn = $HagsOn
     }
 }
 #endregion MFG-DECISION
@@ -101,8 +154,52 @@ if ($isNvidia) {
         }
     } catch { }
 }
-$mfg = Get-MfgUnlockerDecision -IsNvidia $isNvidia -ArchName $nvArch -GpuName $nvGpuName
-Write-Host ('MFG_UNLOCKER: enable=' + $mfg.Enable + ' reason=' + $mfg.Reason + ' arch=' + $(if ($mfg.Arch) { $mfg.Arch } else { '-' }) + ' gpu=' + $(if ($mfg.Gpu) { $mfg.Gpu } else { '-' }))
+# --- 主机环境取证：HAGS / TdrDelay / gpu.txt 脏缓存，一律 ASCII、一行一项，方便 grep ---
+# play.log 会被 Start-Process 的重定向截断（脚本自己的 Write-Host 不会进 play.log），
+# 持久通道是 logs\host-env.log；游戏退出后再把同样几行追加到 play.log 末尾，
+# 让壳上报的 launch_fail「play.log 尾 200 行」能带上。
+$__logs = Join-Path $root 'logs'
+New-Item -ItemType Directory -Force -Path $__logs | Out-Null
+$__envLog = Join-Path $__logs 'host-env.log'
+$hagsRaw = $null
+$hagsState = 'unknown'
+$tdrRaw = $null
+try {
+    $__gd = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' -ErrorAction Stop
+    if ($null -ne $__gd.HwSchMode) { $hagsRaw = [int]$__gd.HwSchMode }
+    if ($null -ne $__gd.TdrDelay) { $tdrRaw = $__gd.TdrDelay }
+} catch { }
+if ($null -ne $hagsRaw) { if ($hagsRaw -eq 2) { $hagsState = 'on' } else { $hagsState = 'off' } }
+$hagsOn = ($hagsState -eq 'on')
+$__stamp = Get-Date -Format 'yyyy-MM-ddTHH:mm:ss'
+$__envLines = @()
+$__envLines += ('[' + $__stamp + '] hags=' + $hagsState + ' (HwSchMode=' + $(if ($null -ne $hagsRaw) { $hagsRaw } else { 'absent' }) + ')')
+$__envLines += ('[' + $__stamp + '] tdr_delay=' + $(if ($null -ne $tdrRaw) { $tdrRaw } else { 'absent' }))
+$__bothGt = [string](($vramSmi -gt 8192) -and ($vramReg -gt 8192))
+$__envLines += ('[' + $__stamp + '] vram_sources smi=' + $vramSmi + ' reg=' + $vramReg + ' both_gt_8192=' + $__bothGt + ' reg_scan_raw=' + $__regVram)
+
+# gpu.txt 脏缓存诊断（A32：该文件永不失效，8151/8188 这些值被多台机器共用）——只读，不删不改用户文件
+$__installRoot = Split-Path (Split-Path $root -Parent) -Parent
+if (-not $__installRoot) { $__installRoot = Split-Path $root -Parent }
+$__gpuTxt = Join-Path $__installRoot 'data\gpu.txt'
+$__gpuTxtMtime = 'absent'
+$__gpuTxtContent = 'absent'
+if (Test-Path $__gpuTxt) {
+    try {
+        $__gpuTxtMtime = (Get-Item $__gpuTxt).LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss')
+        $__gpuTxtContent = ((Get-Content $__gpuTxt -Raw -ErrorAction Stop) -replace "`r?`n", ' ').Trim()
+    } catch { }
+}
+$__gpuDetected = $nvGpuName + '|' + $vramMb
+$__gpuMatch = 'absent'
+if ($__gpuTxtContent -ne 'absent') { $__gpuMatch = [string]($__gpuTxtContent -eq $__gpuDetected) }
+$__envLines += ('[' + $__stamp + '] gpu_cache path=' + $__gpuTxt + ' mtime=' + $__gpuTxtMtime + ' content="' + $__gpuTxtContent + '" detected="' + $__gpuDetected + '" match=' + $__gpuMatch)
+
+try { $__envLines | Add-Content -Path $__envLog -Encoding ascii -ErrorAction Stop } catch { }
+foreach ($__envLine in $__envLines) { Write-Host $__envLine }
+
+$mfg = Get-MfgUnlockerDecision -IsNvidia $isNvidia -ArchName $nvArch -GpuName $nvGpuName -VramMb $vramMb -VramSmi $vramSmi -VramReg $vramReg -HagsOn $hagsOn
+Write-Host ('MFG_UNLOCKER: enable=' + $mfg.Enable + ' reason=' + $mfg.Reason + ' arch=' + $(if ($mfg.Arch) { $mfg.Arch } else { '-' }) + ' gpu=' + $(if ($mfg.Gpu) { $mfg.Gpu } else { '-' }) + ' vram=' + $mfg.VramMb + ' vram_smi=' + $mfg.VramSmi + ' vram_reg=' + $mfg.VramReg + ' hags=' + $mfg.HagsOn)
 
 # 不锁帧：给官方允许的最高值 1000（等价于不限制，机器能跑多少跑多少）
 $fpsCap = 1000
@@ -303,6 +400,10 @@ $proc = Start-Process -FilePath $larp -ArgumentList $larpArgs -NoNewWindow -Pass
 $null = $proc.Handle
 $proc.WaitForExit()
 if (Test-Path ($log + '.err')) { Get-Content ($log + '.err') | Add-Content $log; Remove-Item ($log + '.err') -Force -ErrorAction SilentlyContinue }
+# 主机环境几行追加进 play.log 末尾：play.log 被重定向截断，脚本早期的 Write-Host 进不去，
+# 但崩溃/关窗后这里仍会执行，所以尾 200 行能带上 hags / tdr_delay / gpu_cache
+try { $__envLines | Add-Content -Path $log -Encoding ascii -ErrorAction Stop } catch { }
+
 exit $proc.ExitCode
 
 $launch = Join-Path $bin 'launch.ps1'
