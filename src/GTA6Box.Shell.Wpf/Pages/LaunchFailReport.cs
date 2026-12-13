@@ -25,12 +25,17 @@ internal static class LaunchFailReport
     /// <summary>上报类型（后台按这个 kind 单独归类）。</summary>
     public const string Kind = "launch_fail";
 
-    /// <summary>取证正文：退出码 + 关键环境 + play.log 尾部 200 行。抽出来是为了能断言内容。</summary>
+    /// <summary>
+    /// 取证正文：退出码 + 关键环境 + host-env.log 全文 + play.log 尾部 200 行。
+    /// `host-env.log` 是判断"Win10 没开硬件加速 GPU 计划导致帧生成失败"的**唯一直接证据**
+    /// （hags=on|off / HwSchMode / tdr_delay / gpu_cache），只有三四行，全文带上不截断。
+    /// </summary>
     public static string BuildSummary(string root, AppPaths paths, int exitCode, string message) =>
         "exit=" + exitCode + Environment.NewLine
         + "message=" + message + Environment.NewLine
         + "==== env ====" + Environment.NewLine + EnvSummary(root, paths) + Environment.NewLine
-        + "==== play.log tail(200) ====" + Environment.NewLine + PlayLogTail(root, paths, 200);
+        + "===== host-env.log =====" + Environment.NewLine + HostEnvText(root, paths) + Environment.NewLine
+        + "===== play.log (tail 200) =====" + Environment.NewLine + PlayLogTail(root, paths, 200);
 
     public static void Send(string root, int exitCode, string message)
     {
@@ -166,23 +171,55 @@ internal static class LaunchFailReport
         catch { return "(error)"; }
     }
 
+    /// <summary>
+    /// 运行环境日志文件路径：`versions\<当前版本>\logs\<name>`，退 `root\logs\<name>`。
+    /// 版本号从 `paths.ReadCurrent()` 取，**不硬编**（版本随发版变）。
+    /// </summary>
+    private static string? LogPathOf(string root, AppPaths paths, string name)
+    {
+        try
+        {
+            var ver = paths.ReadCurrent() ?? "";
+            if (ver.Length > 0)
+            {
+                var p = Path.Combine(root, "versions", ver, "logs", name);
+                if (File.Exists(p)) return p;
+            }
+            var q = Path.Combine(root, "logs", name);
+            if (File.Exists(q)) return q;
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>
+    /// `host-env.log` 全文（三四行，不截断）。
+    /// **缺失与读失败必须分得开**：返回 `(missing)` / `(empty)` / `(read_error Xxx)`
+    /// —— 否则下次看到空白就分不清是"HAGS 没读出来"还是"文件根本没生成"。
+    /// </summary>
+    private static string HostEnvText(string root, AppPaths paths)
+    {
+        try
+        {
+            var f = LogPathOf(root, paths, "host-env.log");
+            if (f is null) return "host-env.log=(missing)";
+            var lines = File.ReadAllLines(f);
+            if (lines.Length == 0) return "host-env.log=(empty)";
+            return string.Join(Environment.NewLine, lines);
+        }
+        catch (Exception ex) { return "host-env.log=(read_error " + ex.GetType().Name + ")"; }
+    }
+
     /// <summary>当次启动的 play.log 尾部 n 行（每次启动会覆盖，所以这个就是本次的）。</summary>
     private static string PlayLogTail(string root, AppPaths paths, int n)
     {
         try
         {
-            var ver = paths.ReadCurrent() ?? "";
-            var candidates = new List<string>();
-            if (ver.Length > 0) candidates.Add(Path.Combine(root, "versions", ver, "logs", "play.log"));
-            candidates.Add(Path.Combine(root, "logs", "play.log"));
-            foreach (var f in candidates)
-            {
-                if (!File.Exists(f)) continue;
-                var all = File.ReadAllLines(f);
-                var take = all.Length <= n ? all : all[^n..];
-                return "(" + f.Replace(root, "<root>") + ")" + Environment.NewLine + string.Join(Environment.NewLine, take);
-            }
-            return "(play.log not found)";
+            var f = LogPathOf(root, paths, "play.log");
+            if (f is null) return "(play.log not found)";
+            var all = File.ReadAllLines(f);
+            var take = all.Length <= n ? all : all[^n..];
+            return "(" + f.Replace(root, "<root>") + ")" + Environment.NewLine + string.Join(Environment.NewLine, take);
         }
         catch (Exception ex) { return "(read error " + ex.GetType().Name + ")"; }
     }

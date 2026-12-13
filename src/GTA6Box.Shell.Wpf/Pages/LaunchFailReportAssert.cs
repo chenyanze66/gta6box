@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using GTA6Box.Core;
@@ -54,11 +54,39 @@ internal static class LaunchFailReportAssert
             bool hasMfg = text.Contains("env_LARP_MFG_UNLOCKER=");
             bool hasDll = text.Contains("dll_dlss=") && text.Contains("dll_streamline=") && text.Contains("dll_d3d12core=");
             bool hasDriver = text.Contains("driver=");
-            bool hasLog = text.Contains("play.log tail(200)") && text.Contains("-2005270523");
+            bool hasLog = text.Contains("play.log (tail 200)") && text.Contains("-2005270523");
             bool all = hasExit && hasEnv && hasGpu && hasVram && hasMfg && hasDll && hasDriver && hasLog;
             log.Add($"[LAUNCH] ② 取证正文 -> 退出码={hasExit} 环境段={hasEnv} GPU={hasGpu} 显存档位={hasVram}"
                 + $" MFG实际值={hasMfg} 组件版本={hasDll} 驱动={hasDriver} play.log尾部={hasLog} {(all ? "PASS" : "FAIL")}");
             if (!all) fails++;
+
+            // ④ host-env.log 全文必须进来（hags 那行是判断"帧生成失败是不是 HAGS 没开"的唯一直接证据）
+            File.WriteAllLines(Path.Combine(logDir, "host-env.log"), new[]
+            {
+                "hags=off (HwSchMode=1)",
+                "tdr_delay=2 (default)",
+                "gpu_cache path=<root>\\cache\\larp match=True",
+            });
+            var text2 = LaunchFailReport.BuildSummary(root, paths, -2005270523, "launcher_return");
+            bool hagsLine = text2.Contains("hags=off (HwSchMode=1)");
+            bool tdrLine = text2.Contains("tdr_delay=2");
+            bool cacheLine = text2.Contains("gpu_cache path=");
+            bool section = text2.Contains("===== host-env.log =====");
+            bool order = section && text2.IndexOf("===== host-env.log =====", StringComparison.Ordinal)
+                                  < text2.IndexOf("===== play.log (tail 200) =====", StringComparison.Ordinal);
+            bool ok4 = hagsLine && tdrLine && cacheLine && section && order;
+            log.Add($"[LAUNCH] ④ 带 host-env.log 全文 -> 段落={section} 顺序在前={order}"
+                + $" hags={hagsLine} tdr_delay={tdrLine} gpu_cache={cacheLine} {(ok4 ? "PASS" : "FAIL")}");
+            if (!ok4) fails++;
+
+            // ⑤ 文件缺失必须留 (missing)，且 play.log 段仍在（"没这个文件"与"读失败"要能区分）
+            File.Delete(Path.Combine(logDir, "host-env.log"));
+            var text3 = LaunchFailReport.BuildSummary(root, paths, -2005270523, "launcher_return");
+            bool missing = text3.Contains("host-env.log=(missing)");
+            bool logStill = text3.Contains("play.log (tail 200)");
+            log.Add($"[LAUNCH] ⑤ host-env 缺失 -> 正文含(missing)={missing} play.log 段仍在={logStill}"
+                + $" {(missing && logStill ? "PASS" : "FAIL")}");
+            if (!(missing && logStill)) fails++;
 
             // ③ 门禁态不上报：调 Send 后本地只该留 launch_fail_skip=uitest，不许发网络
             var prevUi = Environment.GetEnvironmentVariable("GTA6BOX_UITEST");
