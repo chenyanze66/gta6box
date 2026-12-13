@@ -186,6 +186,8 @@ public static class SelfTest
         catch (Exception ex) { fails++; log.Add("[NET] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += CacheAssert.Run(log); }
         catch (Exception ex) { fails++; log.Add("[CACHE] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
+        try { fails += UpdateScheduleAssert.Run(log); }
+        catch (Exception ex) { fails++; log.Add("[UPD] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += CrashGuardAssert.Run(log); }
         catch (Exception ex) { fails++; log.Add("[UI] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         try { fails += ManifestWritableAssert.Run(log); }

@@ -326,6 +326,8 @@ public partial class App : Application
         if (!gateMode && _selftestPath is null && _shotPath is null)
         {
             try { Pages.ShellHeartbeat.Start(_root); } catch { }
+            // 自动检查更新（旧壳有、新壳之前没有）：启动 30 秒后一次 + 每 5 分钟一次，游戏运行中跳过
+            try { Pages.UpdateScheduler.Start(_root); } catch { }
         }
 
         if (_selftestPath is not null) { RunSelfTest(_selftestPath); return; }        // --tray（开机自启）：只进托盘，不弹窗打扰；用户点托盘图标再打开
@@ -846,6 +848,7 @@ public partial class App : Application
     {
         // 退出上报 running=false（旧壳同口径）：先报再拆托盘，发不出去也不拦退出
         if (!_gateMode) { try { Pages.ShellHeartbeat.StopAndReportExit(); } catch { } }
+        try { Pages.UpdateScheduler.Stop(); } catch { }
         _tray?.Dispose();
         // 只有真正持有互斥的进程才能 Release，否则抛 ApplicationException
         if (_ownsMutex)
