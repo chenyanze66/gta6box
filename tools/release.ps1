@@ -52,7 +52,8 @@ if (-not $j1.ok) { throw ('运行环境上传失败: ' + $r1) }
 Write-Host ('     ' + $j1.files + ' 文件 / ' + [math]::Round($j1.bytes/1MB,1) + ' MB, zip ' + [math]::Round($j1.archive.size/1MB,1) + ' MB')
 
 Write-Host '[4/6] 上传客户端（同号）'
-$r2 = curl.exe -sS --max-time 300 -X POST -H ('X-Admin-Token: ' + $tok) `
+# 148MB 按服务器实测上行 205 KB/s 约需 12 分钟，300 秒必然超时；与运行环境同一口径给 900。
+$r2 = curl.exe -sS --max-time 900 -X POST -H ('X-Admin-Token: ' + $tok) `
     -H 'Content-Type: application/octet-stream' --data-binary ('@' + $dist) `
     ($AdminBase + '/api/admin/upload/client?version=' + $Version)
 $j2 = $r2 | ConvertFrom-Json
@@ -74,8 +75,38 @@ if ($PayloadDirAmd) {
 Write-Host '[5/6] 全员放行 + 官网同步'
 $null = Invoke-WebRequest ($AdminBase + '/api/rollout') -Method Post -Headers @{'X-Admin-Token'=$tok} `
     -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes('{"mode":"all","percent":100}')) -UseBasicParsing
-scp -i $Key $dist ($Srv + ':' + $SiteFiles + '/GTA6Box.exe')
-ssh -i $Key $Srv ('chmod 644 ' + $SiteFiles + '/GTA6Box.exe')
+# 官网那份和 /c/ 里那份是同一个字节，重新 scp 148MB 要十几分钟、纯属浪费。
+# 两个目录在同一个文件系统（实测设备号同为 /dev/vda3），ln -f 秒完成、不多占空间。
+$clientDir = '/opt/gta6/files/client'
+# 不靠版本号拼文件名：直接从刚更新过的 manifest 里取 client.url 的真实文件名，
+# 服务端怎么命名就用什么，避免"命名规则与假设不一致"导致硬链接找不到源。
+$urlLeaf = ''
+try {
+    $latestNow = curl.exe -s --max-time 20 ($Server + '/api/latest') | ConvertFrom-Json
+    if ($latestNow.client.url) { $urlLeaf = (($latestNow.client.url -split '/') | Where-Object { $_ }) | Select-Object -Last 1 }
+} catch { $urlLeaf = '' }
+if (-not $urlLeaf) { throw '取不到 client.url，无法确定 /c/ 里的壳文件名，停发版（不做 scp 兜底，避免白传 148MB）' }
+# 这个文件名来自服务端返回，会被拼进远端 shell 命令，必须白名单校验，不许带任何元字符。
+if ($urlLeaf -notmatch '^[A-Za-z0-9._-]+$') { throw ('client.url 文件名含非法字符，拒绝拼进远端命令：' + $urlLeaf) }
+$remoteLeaf = $urlLeaf
+Write-Host ('     /c/ 壳文件名（取自 manifest client.url）：' + $remoteLeaf)
+$lnCmd = 'test -f ' + $clientDir + '/' + $remoteLeaf + ' && ln -f ' + $clientDir + '/' + $remoteLeaf + ' ' + $SiteFiles + '/GTA6Box.exe && chmod 644 ' + $SiteFiles + '/GTA6Box.exe && stat -c "%s bytes %n" ' + $SiteFiles + '/GTA6Box.exe'
+Write-Host ('     硬链接：' + $clientDir + '/' + $remoteLeaf + ' -> ' + $SiteFiles + '/GTA6Box.exe')
+$eapSite = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+$lnOut = ssh -i $Key $Srv $lnCmd 2>&1 | Out-String
+$lnRc = $LASTEXITCODE
+$ErrorActionPreference = $eapSite
+if ($lnOut.Trim()) { Write-Host ('     ' + $lnOut.Trim()) }
+if ($lnRc -ne 0) {
+    # 排障信息直接给到位：列出 client 目录现有文件，人工一眼看出服务端实际落盘名。
+    $ErrorActionPreference = 'Continue'
+    $lsOut = ssh -i $Key $Srv ('ls -l ' + $clientDir) 2>&1 | Out-String
+    $ErrorActionPreference = $eapSite
+    Write-Host ('     ' + $clientDir + ' 现有文件：')
+    if ($lsOut.Trim()) { Write-Host ('     ' + ($lsOut.Trim() -replace "`n", "`n     ")) }
+    throw ('官网硬链接失败（退出码 ' + $lnRc + '）：源 ' + $clientDir + '/' + $remoteLeaf + ' 不存在或链接失败。官网 GTA6Box.exe 仍是旧版本，需要人工处理；不做 scp 兜底，避免又白传 148MB')
+}
 
 Write-Host '[6/6] 校验'
 $m = curl.exe -s --max-time 20 ($Server + '/api/latest') | ConvertFrom-Json
