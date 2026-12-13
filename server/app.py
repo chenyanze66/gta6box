@@ -1123,13 +1123,29 @@ def root_info():
         "<p>官网：<a href='/gta6box/'>/gta6box/</a></p></body>")
 
 
+# /ui 专用禁缓存头。只给后台页面用：浏览器不缓存，后台改一行刷一下就能看到。
+# 分发路径（/c/ 壳、/f/ 包）绝对不能带这几个头，否则 Accept-Ranges 断点续传
+# 与 CDN 缓存全部作废。
+_NO_CACHE = {
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
+
 @app.get("/ui", response_class=HTMLResponse)
 def dashboard():
+    """后台页面：每次请求现读磁盘，并且禁止浏览器/代理缓存。
+
+    不加这几个头，浏览器会一直拿缓存渲染旧页面（表头、版本列、文案全是旧的），
+    必须人肉 Ctrl+Shift+R 才更新，看起来像"改了没生效"。
+    """
     path = os.path.join(WEB_DIR, "dashboard.html")
     if not os.path.isfile(path):
-        return HTMLResponse("<h1>dashboard.html 缺失</h1>", status_code=500)
+        return HTMLResponse("<h1>dashboard.html 缺失</h1>", status_code=500,
+                            headers=_NO_CACHE)
     with open(path, "r", encoding="utf-8") as f:
-        return HTMLResponse(f.read())
+        return HTMLResponse(f.read(), headers=_NO_CACHE)
 
 
 class LoginIn(BaseModel):

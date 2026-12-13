@@ -1015,16 +1015,39 @@ def events_page(level: str | None, device: str | None, page: int, size: int) -> 
 
 # ---------------- 设备列表 ----------------
 
-def _status(row: sqlite3.Row, latest: str | None, now: float, last_kind: str | None) -> str:
-    if latest and row["payload_ver"] == latest:
+def _ver_at_least(ver: str | None, target: str | None) -> bool:
+    """版本是否已达到或超过目标。
+
+    版本号是定长的 yyyy.MM.dd.HHmm，直接按字典序比较即可。用 >= 而不是 ==：
+    壳可能比 manifest 还新（自测版、开发机产物），超前说明它已经比要发的还新，
+    不该被算成"待更新"。
+    空值、(未安装) 一律算未达到——不能让缺值在字符串比较里被当成超前。
+    """
+    v = (ver or "").strip()
+    if not v or v.startswith("("):
+        return False
+    if not target:
+        return True
+    return v >= target
+
+
+def _status(row: sqlite3.Row, latest: str | None, now: float, last_kind: str | None,
+            client_latest: str | None = None) -> str:
+    """设备状态。一个版本 = 运行环境 + 壳，两样都不低于最新才算"已完成"。
+
+    "排队"只表示下载队列里的等待状态，不再用来表示版本落后——
+    版本没跟上统一返回"待更新"，两件事必须分开。
+    """
+    payload_ok = bool(latest) and _ver_at_least(row["payload_ver"], latest)
+    client_ok = (not client_latest) or _ver_at_least(row["client_ver"], client_latest)
+    if payload_ok and client_ok:
         return "已完成"
     age = now - (row["last_seen"] or 0)
     if age > 7 * 86400:
         return "离线"
     if last_kind in ("apply_failed", "boot_fail"):
         return "失败"
-    slot_owner = None
-    return "排队"
+    return "待更新"
 
 
 def _gpu_variant(gpu: str) -> str:
@@ -1053,11 +1076,7 @@ def devices_page(q: str | None, ver: str | None, status: str | None, page: int, 
 
     items = []
     for row in rows:
-        st = _status(row, latest, now, lasts.get(row["id"]))
-        # 一个版本 = 客户端 + 运行环境，缺一样都算没更新完
-        # 壳版本与 payload 版本解耦：这里不再因 client_ver 不同把已完成改判"排队"
-        # （旧逻辑会让所有换了壳的设备永远显示"排队"，且覆盖率被清零）
-        prog = None
+        st = _status(row, latest, now, lasts.get(row["id"]), client_latest)
         prog = None
         if owner and row["id"] == owner:
             st = "下载中"
@@ -1158,11 +1177,19 @@ def overview(latest: str | None, total_bytes: int, rate_kbps: int,
         recent_uninstall = c.execute(
             "SELECT id, gpu, host, payload_ver, uninstalled_at FROM devices "
             "WHERE uninstalled_at IS NOT NULL ORDER BY uninstalled_at DESC LIMIT 5").fetchall()
+        # 真在排队等待下载的设备数：与 _queue_head/_queue_position 同一把尺子
+        # （queued_at 非空、90 秒内有心跳、payload 还没到最新）。正在下载的那台在
+        # 授予租约时 queued_at 已被清空，不会重复计入。
+        # 不能再用 max(0, pending_count - busy) 推：那会把"版本落后"当成"正在排队"。
+        queue_len = c.execute("SELECT COUNT(*) AS n FROM (" + _queue_order_sql() + ")",
+                              (now - 90, latest)).fetchone()["n"]
 
     total = len(devices)
-    updated = sum(1 for d in devices if latest and d["payload_ver"] == latest)
+    updated = sum(1 for d in devices
+                  if latest and _ver_at_least(d["payload_ver"], latest)
+                  and ((not client_latest) or _ver_at_least(d["client_ver"], client_latest)))
     client_current = sum(1 for d in devices
-                         if client_latest and (d["client_ver"] or "") == client_latest)
+                         if client_latest and _ver_at_least(d["client_ver"], client_latest))
     # 程序在跑的设备数（12 分钟内有心跳）
     app_running = sum(1 for d in devices
                       if d["app_running"] and (now - (d["app_seen"] or 0)) < 360)
@@ -1205,7 +1232,7 @@ def overview(latest: str | None, total_bytes: int, rate_kbps: int,
         "fail_total": fail_total,
         "fail_rows": fail_rows,
         "report_count": report_count,
-        "queue": max(0, pending_count - (1 if busy else 0)),
+        "queue": queue_len,
         "last_applied": ({**dict(last_applied), "age": int(now - last_applied["created_at"])}
                          if last_applied else None),
         "extracting": extracting_now(now),

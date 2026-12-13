@@ -11,8 +11,14 @@ if (-not (Test-Path $exe)) {
   & dotnet build (Join-Path $Repo 'src\GTA6Box.Client\GTA6Box.Client.csproj') -c Release --nologo -v q | Out-Null
 }
 if (Test-Path $exe) {
-  $out = & $exe status --root $tmp 2>&1
-  if ($LASTEXITCODE -ne 0) { Write-Host ('  CLI 退出码 ' + $LASTEXITCODE); $fail = 1 } else { Write-Host '  CLI 正常' }
+  # 子进程往 stderr 写任何东西（警告/进度）都不该判失败：只认退出码。
+  $eapCli = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $out = & $exe status --root $tmp 2>&1 | Out-String
+  $rcCli = $LASTEXITCODE
+  $ErrorActionPreference = $eapCli
+  if ($out.Trim()) { Write-Host ('  ' + $out.Trim()) }
+  if ($rcCli -ne 0) { Write-Host ('  CLI 退出码 ' + $rcCli); $fail = 1 } else { Write-Host '  CLI 正常' }
 } else { Write-Host '  找不到 CLI 产物'; $fail = 1 }
 
 Write-Host '[smoke] 服务端能否导入并响应'
@@ -40,8 +46,15 @@ except ImportError:
 '@
   $tmpPy = Join-Path $tmp 'smoke.py'
   [IO.File]::WriteAllText($tmpPy, $code, (New-Object Text.UTF8Encoding($false)))
-  & python $tmpPy
-  if ($LASTEXITCODE -ne 0) { Write-Host '  服务端冒烟失败'; $fail = 1 } else { Write-Host '  服务端冒烟通过' }
+  # 同上：python 的 DeprecationWarning 走 stderr，不能因为"有 stderr 输出"就判冒烟失败，
+  # 只认退出码。否则环境里没人改过代码，门禁也会莫名其妙红。
+  $eapPy = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $outPy = & python $tmpPy 2>&1 | Out-String
+  $rcPy = $LASTEXITCODE
+  $ErrorActionPreference = $eapPy
+  if ($outPy.Trim()) { Write-Host ('  ' + $outPy.Trim()) }
+  if ($rcPy -ne 0) { Write-Host ('  服务端冒烟失败（退出码 ' + $rcPy + '）'); $fail = 1 } else { Write-Host '  服务端冒烟通过' }
   Pop-Location
 } else { Write-Host '  没有 python，跳过' }
 
