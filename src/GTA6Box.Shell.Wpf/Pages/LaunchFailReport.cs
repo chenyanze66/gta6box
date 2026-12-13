@@ -26,16 +26,18 @@ internal static class LaunchFailReport
     public const string Kind = "launch_fail";
 
     /// <summary>
-    /// 取证正文：退出码 + 关键环境 + host-env.log 全文 + play.log 尾部 200 行。
-    /// `host-env.log` 是判断"Win10 没开硬件加速 GPU 计划导致帧生成失败"的**唯一直接证据**
-    /// （hags=on|off / HwSchMode / tdr_delay / gpu_cache），只有三四行，全文带上不截断。
+    /// 取证正文：退出码 + 关键环境 + host-env.log 全文 + play.log 尾 200 行 + **play.log.err 尾 400 行**。
+    ///
+    /// `play.log` 是 play.ps1 自己 Write-Host 的，被 Start-Process 重定向截断，**只有一个启动头**；
+    /// 引擎真正的输出（帧率/显存/着色器/崩溃栈）在 `play.log.err`。只读 play.log 等于每次都报个空壳。
     /// </summary>
     public static string BuildSummary(string root, AppPaths paths, int exitCode, string message) =>
         "exit=" + exitCode + Environment.NewLine
         + "message=" + message + Environment.NewLine
         + "==== env ====" + Environment.NewLine + EnvSummary(root, paths) + Environment.NewLine
         + "===== host-env.log =====" + Environment.NewLine + HostEnvText(root, paths) + Environment.NewLine
-        + "===== play.log (tail 200) =====" + Environment.NewLine + PlayLogTail(root, paths, 200);
+        + "===== play.log (tail 200) =====" + Environment.NewLine + LogTail(root, paths, "play.log", 200) + Environment.NewLine
+        + "===== play.log.err (tail 400) =====" + Environment.NewLine + LogTail(root, paths, "play.log.err", 400);
 
     public static void Send(string root, int exitCode, string message)
     {
@@ -210,17 +212,47 @@ internal static class LaunchFailReport
         catch (Exception ex) { return "host-env.log=(read_error " + ex.GetType().Name + ")"; }
     }
 
-    /// <summary>当次启动的 play.log 尾部 n 行（每次启动会覆盖，所以这个就是本次的）。</summary>
-    private static string PlayLogTail(string root, AppPaths paths, int n)
+    /// <summary>
+    /// 共享读：引擎/启动器**正在写**这个文件时，普通 `File.ReadAllLines` 会抛 IOException。
+    /// 崩溃取证恰恰发生在文件还被持有的时候——实测 `play.log.err` 读不了就是这个原因。
+    /// </summary>
+    private static string ReadSharedText(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        using var sr = new StreamReader(fs, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return sr.ReadToEnd();
+    }
+
+    /// <summary>
+    /// 剥 ANSI 颜色/控制序列。`play.log.err` 里带 `ESC[2m`、`ESC[0m` 这类，后台详情页会全是乱码还费带宽。
+    /// 三种都剥：标准 CSI、字符集选择、以及 ESC 被日志系统吞掉后剩下的裸 `[32m`。
+    /// </summary>
+    public static string StripAnsi(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return s;
+        s = System.Text.RegularExpressions.Regex.Replace(s, "\u001B\\[[0-9;?]*[ -/]*[@-~]", "");
+        s = System.Text.RegularExpressions.Regex.Replace(s, "\u001B[()][A-Za-z0-9]", "");
+        s = System.Text.RegularExpressions.Regex.Replace(s, "\\[[0-9]{1,2}(?:;[0-9]{1,2})*m", "");
+        return s.Replace('\u001B', ' ');
+    }
+
+    /// <summary>
+    /// 取某个日志的尾部 n 行。顺序按"先剥 ANSI 再截尾"：截在半个转义序列上会留下碎片。
+    /// 缺失/空/读失败三态分开（`(missing)` / `(empty)` / `(read_error Xxx)`）。
+    /// </summary>
+    private static string LogTail(string root, AppPaths paths, string name, int n)
     {
         try
         {
-            var f = LogPathOf(root, paths, "play.log");
-            if (f is null) return "(play.log not found)";
-            var all = File.ReadAllLines(f);
-            var take = all.Length <= n ? all : all[^n..];
+            var f = LogPathOf(root, paths, name);
+            if (f is null) return name + "=(missing)";
+            var text = StripAnsi(ReadSharedText(f));
+            if (text.Length == 0) return name + "=(empty)";
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            var take = lines.Length <= n ? lines : lines[^n..];
             return "(" + f.Replace(root, "<root>") + ")" + Environment.NewLine + string.Join(Environment.NewLine, take);
         }
-        catch (Exception ex) { return "(read error " + ex.GetType().Name + ")"; }
+        catch (Exception ex) { return name + "=(read_error " + ex.GetType().Name + ")"; }
     }
 }
