@@ -908,7 +908,7 @@ def extracting_now(now: float | None = None) -> list[dict[str, Any]]:
 
 
 def heartbeat(device_id: str, running: bool, client_ver: str | None = None,
-              payload_ver: str | None = None) -> dict[str, Any]:
+              payload_ver: str | None = None, shell: str | None = None) -> dict[str, Any]:
     """心跳顺便判断更新：需要就更早排队、更早开始，不必等 5 分钟轮询。"""
     now = time.time()
     latest = _latest_version()
@@ -919,6 +919,8 @@ def heartbeat(device_id: str, running: bool, client_ver: str | None = None,
             c.execute("UPDATE devices SET client_ver=? WHERE id=?", (client_ver, device_id))
         if payload_ver is not None:
             c.execute("UPDATE devices SET payload_ver=? WHERE id=?", (payload_ver, device_id))
+        if shell:
+            c.execute("UPDATE devices SET shell=? WHERE id=?", (shell, device_id))
         if not running:
             # 客户端退出/崩溃上报：立刻把名额让出来，别让下一台等 10 分钟
             c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, last_progress=NULL, "
@@ -1076,6 +1078,7 @@ def devices_page(q: str | None, ver: str | None, status: str | None, page: int, 
             "last_seen": row["last_seen"],
             "age": round(now - (row["last_seen"] or 0)),
             "client_ver": row["client_ver"] or "",
+            "shell": (row["shell"] or "") if "shell" in row.keys() else "",
             "diag_at": row["diag_at"],
             "note": row["note"] or "",
             # 程序是否在运行：以心跳为准，超过 12 分钟没心跳就当已退出

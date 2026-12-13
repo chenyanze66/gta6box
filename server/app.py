@@ -204,6 +204,7 @@ class HeartbeatIn(BaseModel):
     running: bool = True
     client_ver: str | None = None
     payload_ver: str | None = None
+    shell: str | None = None
 
 
 class RolloutIn(BaseModel):
@@ -318,7 +319,8 @@ def api_extract(body: ExtractIn):
 def api_heartbeat(body: HeartbeatIn):
     """客户端存活上报：程序启动/心跳时 running=True，退出前 running=False。"""
     _auth(body.device_id, body.token)
-    return store.heartbeat(body.device_id, body.running, body.client_ver, body.payload_ver)
+    return store.heartbeat(body.device_id, body.running, body.client_ver, body.payload_ver,
+                           body.shell)
 
 
 @app.post("/api/progress")
