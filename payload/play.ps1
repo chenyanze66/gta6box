@@ -43,29 +43,46 @@ if ($vramMb -le 0) {
 $isNvidia = [bool](Get-Command nvidia-smi -ErrorAction SilentlyContinue)
 # 12GB 及以上放开 60，其余锁 30（锁帧换帧时间稳定）
 # AMD 卡在 Windows 上 WMI AdapterRAM 常只报 4GB（32 位溢出），改读注册表 64 位值
-$__regVram = 0
-foreach ($__base in @('HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}', 'HKLM:\SYSTEM\CurrentControlSet\Control\Video')) {
-    Get-ChildItem $__base -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object {
-        $__q = (Get-ItemProperty $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
-        if ($__q -and $__q -gt $__regVram) { $__regVram = [int]($__q / 1MB) }
+#region REG-VRAM
+# 注册表显存：唯一入口，全程按 byte 比较、最后一次折算 MB。
+# 历史 bug：原写法 if ($__q -gt $__regVram) { $__regVram = [int]($__q/1MB) } 是拿 byte 与已折算的 MB 比大小，
+# 本机 512MB 集显(536870912 byte) 会"赢过" 12227MB 独显(12820938752 byte)，结果变成 512；
+# 平时被 max(nvidia-smi, 注册表) 盖住，一旦 nvidia-smi 读不到，档位与预算就会按 512MB 走。
+function Get-RegVramMb {
+    param([object[]]$Adapters, [string]$Vendor = '')
+    $bytes = [int64]0
+    foreach ($a in $Adapters) {
+        if ($null -eq $a) { continue }
+        if ($Vendor) {
+            $d = ''
+            if ($a.Desc) { $d = [string]$a.Desc }
+            if ($d -notmatch $Vendor) { continue }
+        }
+        $b = [int64]$a.Bytes
+        if ($b -gt $bytes) { $bytes = $b }
     }
+    if ($bytes -le 0) { return 0 }
+    return [int]([math]::Round($bytes / 1MB))
 }
-# 显存第二源（只喂帧生成判据；档位/预算仍用上面的 $__regVram，本轮不动档位）：
-#   a) 只认 NVIDIA 适配器——同一台机的集显/别家卡不许算进来（本机集显 512MB 会被算成"第二源"）；
-#   b) byte 对 byte 比较——上面那段是拿 byte 与 MB 比，512MB 集显会把 12227MB 独显顶掉（已记 P1，暂不动）。
-$vramReg = 0
-$__regBytes = 0
-Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object {
-    $__q2 = (Get-ItemProperty $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
-    if ($__q2) {
-        $__desc = ''
-        try { $__desc = [string]((Get-ItemProperty $_.PSPath -Name 'DriverDesc' -ErrorAction SilentlyContinue).DriverDesc) } catch { }
-        if ($__desc -match 'NVIDIA') {
-            if ([int64]$__q2 -gt $__regBytes) { $__regBytes = [int64]$__q2 }
+#endregion REG-VRAM
+
+# 收集注册表里的显示适配器（驱动名 + qwMemorySize 原始字节），供上面函数判定
+$__adapters = @()
+foreach ($__base in @('HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}', 'HKLM:\SYSTEM\CurrentControlSet\Control\Video')) {
+    $__items = Get-ChildItem $__base -Recurse -Depth 2 -ErrorAction SilentlyContinue
+    foreach ($__it in $__items) {
+        $__q = (Get-ItemProperty $__it.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
+        if ($__q) {
+            $__desc = ''
+            try { $__desc = [string]((Get-ItemProperty $__it.PSPath -Name 'DriverDesc' -ErrorAction SilentlyContinue).DriverDesc) } catch { }
+            $__adapters += [pscustomobject]@{ Desc = $__desc; Bytes = [int64]$__q }
         }
     }
 }
-if ($__regBytes -gt 0) { $vramReg = [int][math]::Round($__regBytes / 1MB) }
+# 档位/预算路径：全部适配器取最大。A 卡没有 nvidia-smi，这条路径必须包含别家卡，不能只认 NVIDIA
+$__regVram = Get-RegVramMb -Adapters $__adapters
+# 帧生成第二源：只认 NVIDIA 适配器（集显/别家卡不算第二源）
+$vramReg = Get-RegVramMb -Adapters $__adapters -Vendor 'NVIDIA'
 if ($__regVram -gt $vramMb) { $vramMb = $__regVram }
 if ($vramMb -le 0) { $vramMb = 8192 }   # 全都读不到时按 8G 处理，避免误锁 30
 
