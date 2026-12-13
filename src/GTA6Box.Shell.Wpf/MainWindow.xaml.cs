@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -83,12 +83,18 @@ public partial class MainWindow : Window
         }
         catch { }
         if (FindName("TxtAuthAction") is TextBlock txt)
+        {
             txt.Text = state switch
             {
                 AuthState.Disabled => "重新激活",
                 AuthState.Unknown => "重试",
                 _ => "去激活",
             };
+            // 按钮内容是个 TextBlock，UIA 名字必须跟着文案一起变：
+            // 只设 AutomationId 不设 Name 时它是"无名按钮"（门禁扫到 7 条 FAIL，读屏也读不出来）。
+            if (FindName("BtnAuthAction") is Button act)
+                System.Windows.Automation.AutomationProperties.SetName(act, txt.Text);
+        }
         // 停用/未知态才给「复制本机设备号」，未激活时用不上
         if (FindName("BtnAuthCopy") is Button copy)
             copy.Visibility = state is AuthState.Disabled or AuthState.Unknown ? Visibility.Visible : Visibility.Collapsed;

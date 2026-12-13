@@ -247,10 +247,12 @@ public static class SelfTest
             File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(binDir, "larp.exe"), true);
 
             // 假 play.ps1：拉起 larp 并等它退出（与真脚本同构）
+            // 不加 -NoNewWindow：壳是无控制台的 GUI 进程，`Start-Process -NoNewWindow` 在无控制台时
+            // 会直接失败（假 larp 根本不会起），断言就会误报"3 秒内没有 larp 进程"。
             File.WriteAllText(Path.Combine(verDir, "play.ps1"),
                 "param([string]$Exe = '', [switch]$SeriesS, [switch]$DryRun)\n" +
                 "$larp = Join-Path $PSScriptRoot 'bin\\larp.exe'\n" +
-                "$p = Start-Process -FilePath $larp -ArgumentList '/c','ping','-n','5','127.0.0.1' -NoNewWindow -PassThru\n" +
+                "$p = Start-Process -FilePath $larp -ArgumentList '/c','ping','-n','5','127.0.0.1' -PassThru\n" +
                 "$p.WaitForExit()\n" +
                 "exit $p.ExitCode\n",
                 new System.Text.UTF8Encoding(true));
@@ -265,25 +267,34 @@ public static class SelfTest
             if (!humanFail) fails++;
 
             // ② 正常启动
+            // 这条断言**会真的去启动游戏**：用户正在玩的时候跑门禁，等于给人家再起一份。
+            // 游戏在跑就跳过，不记 FAIL 也不记 PASS（记 PASS 是假绿，记 FAIL 是冤枉）。
             var runner = new LaunchRunner();
-            runner.Start(tmp, gameDir);
-            bool starting = runner.State is LaunchState.Starting or LaunchState.Running;
-            log.Add($"[LAUNCH] 点启动 → 状态 {runner.State}「{runner.Message}」");
-            if (!starting) { fails++; log.Add("[LAUNCH] FAIL 点击后没有进入「启动中」"); }
-
-            var sw = Stopwatch.StartNew();
-            bool seen = false;
-            while (sw.ElapsedMilliseconds < 3000)
+            if (LaunchRunner.LarpRunning())
             {
-                if (LaunchRunner.LarpRunning()) { seen = true; break; }
-                System.Threading.Thread.Sleep(120);
+                log.Add("[LAUNCH] ② 正常启动 -> skipped=game_running（游戏正在运行：不启动、不计分）");
             }
-            log.Add($"[LAUNCH] larp 进程出现 = {seen}（{sw.ElapsedMilliseconds}ms）");
-            if (!seen) { fails++; log.Add("[LAUNCH] FAIL 3 秒内没有 larp 进程"); }
+            else
+            {
+                runner.Start(tmp, gameDir);
+                bool starting = runner.State is LaunchState.Starting or LaunchState.Running;
+                log.Add($"[LAUNCH] 点启动 → 状态 {runner.State}「{runner.Message}」");
+                if (!starting) { fails++; log.Add("[LAUNCH] FAIL 点击后没有进入「启动中」"); }
 
-            bool hasLog = runner.LogPath is not null && File.Exists(runner.LogPath);
-            log.Add($"[LAUNCH] 启动日志 = {(hasLog ? Path.GetFileName(runner.LogPath) : "没有生成")}");
-            if (!hasLog) fails++;
+                var sw = Stopwatch.StartNew();
+                bool seen = false;
+                while (sw.ElapsedMilliseconds < 3000)
+                {
+                    if (LaunchRunner.LarpRunning()) { seen = true; break; }
+                    System.Threading.Thread.Sleep(120);
+                }
+                log.Add($"[LAUNCH] larp 进程出现 = {seen}（{sw.ElapsedMilliseconds}ms）");
+                if (!seen) { fails++; log.Add("[LAUNCH] FAIL 3 秒内没有 larp 进程"); }
+
+                bool hasLog = runner.LogPath is not null && File.Exists(runner.LogPath);
+                log.Add($"[LAUNCH] 启动日志 = {(hasLog ? Path.GetFileName(runner.LogPath) : "没有生成")}");
+                if (!hasLog) fails++;
+            }
 
             runner.Detach();
             bad.Detach();
@@ -347,7 +358,8 @@ public static class SelfTest
                 var list = win.AuditButtonList();
                 if (k >= list.Count) break;
                 var info = list[k];
-                var tag = $"page={page} #{k} 「{(info.Name.Length > 0 ? info.Name : "无名")}」 {info.Type}";
+                // tag 里带上页面类型：一条日志就能直接对上 Pages\*.xaml，不用再猜 page 索引是哪个页
+                var tag = $"page={page} @{win.PageHostType} #{k} 「{(info.Name.Length > 0 ? info.Name : "无名")}」 {info.Type} id={info.Id}";
 
                 if (string.IsNullOrEmpty(info.Name))
                 {
