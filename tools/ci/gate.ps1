@@ -13,6 +13,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Push-Location $Repo
 
+# gate 启动时在哪个分支，结束时就必须回到哪个分支。
+# 今天两次把提交落到 test 上，根因就是 gate 跑完停在 test 不回来——脚本不能指望人不顺手。
+$startBranch = (git rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+if (-not $startBranch -or $startBranch -eq 'HEAD') { $startBranch = $From }
+
 # 门禁专属推送：写一次性令牌，钩子校验后立即删除，不依赖任何全局环境变量
 function Invoke-GatePush([string[]]$Refs) {
     $guard = Join-Path $Repo '.git\gate-approved'
@@ -45,6 +50,9 @@ function Invoke-GatePush([string[]]$Refs) {
     }
 }
 
+# 从这里起，任何路径都可能切分支（含 -Promote 的 checkout release），
+# 整段包进 try/finally：退出前一定把分支切回 $startBranch（含 throw 与各种 exit）。
+try {
 if ($Promote) {
     if (-not $ConfirmRelease) { Write-Host '发布合并必须人工确认：加 -ConfirmRelease'; Pop-Location; exit 2 }
     # 发版同样要有 +2，且校验对象必须明确：test 头必须是 gate 产生的 merge，
@@ -72,7 +80,7 @@ if ($Promote) {
     $ErrorActionPreference = $eapRel
     if ($Push) { Invoke-GatePush @('release') }
     Pop-Location
-    Write-Host '[gate] 已合并 test → release'
+    Write-Host '[gate] 已合并 test → release（finally 会把分支切回起点）'
     exit 0
 }
 
@@ -225,3 +233,28 @@ if ($Push) {
 }
 Pop-Location
 Write-Host ('[gate] 已合并 ' + $From + ' → ' + $To)
+} finally {
+    # 无论成功、throw 还是任何 exit 路径，都把分支切回 gate 启动时那一条。
+    # 切不回去就响亮失败：分支留在 test 上，下一次顺手提交就会落错。
+    $eapBack = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $curBranch = (git -C $Repo rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+    if ($curBranch -ne $startBranch) {
+        git -C $Repo checkout $startBranch 2>$null | Out-Null
+        $coBackRc = $LASTEXITCODE
+        $ErrorActionPreference = $eapBack
+        if ($coBackRc -ne 0) {
+            Write-Host ('[gate] 收尾切回分支失败：目标 ' + $startBranch + '，当前仍在 ' + $curBranch + '（退出码 ' + $coBackRc + '）')
+            Write-Host '[gate] 常见原因是工作区有未提交改动挡住了 checkout；分支没切回去，下一次提交很可能落错分支'
+            Write-Host '[gate] 本次以 11 退出。11 会覆盖本次流程原先的退出码，若上面还有别的失败原因，请按上面的日志判断，不要只看退出码'
+            exit 11
+        }
+        Write-Host ('[gate] 收尾已切回分支：' + $startBranch + '（离开时在 ' + $curBranch + '）')
+    } else {
+        $ErrorActionPreference = $eapBack
+        Write-Host ('[gate] 收尾分支：已在 ' + $startBranch)
+    }
+}
+# 已实测（PowerShell 5.1）：try 里的 exit N 会先执行 finally，然后以 N 退出，本行根本不会被执行——
+# 所以这里不会覆盖任何失败退出码；只有 finally 里切回分支失败时才以 11 覆盖原码，那已在日志中明示。
+exit 0
