@@ -1,4 +1,4 @@
-﻿<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>GTA6Box 更新管理</title>
 <style>:root{--bg:#f6f7f9;--panel:#fff;--line:#e5e7eb;--ink:#111827;--muted:#6b7280;--brand:#2563eb;--ok:#15803d;--okbg:#dcfce7;--run:#1d4ed8;--runbg:#dbeafe;--wait:#4b5563;--waitbg:#e5e7eb;--warn:#b45309;--warnbg:#fef3c7;--err:#b91c1c;--errbg:#fee2e2;--radius:10px}
 *{box-sizing:border-box}
@@ -39,7 +39,7 @@ main{padding:18px 24px 40px;max-width:1400px}
 .pill.wait{background:var(--waitbg);color:var(--wait)}.pill.warn{background:var(--warnbg);color:var(--warn)}
 .pill.err{background:var(--errbg);color:var(--err)}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 th{position:sticky;top:0;background:#fafbfc;color:#4b5563;font-weight:600;font-size:12px;z-index:1}
 tbody tr:hover{background:#f8fafc;cursor:pointer}
 td.mono{font-family:Consolas,monospace;font-size:12px}
@@ -117,7 +117,7 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
     <div class="kpi"><div class="k">已更新到最新</div><div class="v" id="kUpdated">0</div><div class="s" id="kUpdatedSub">覆盖率 -</div></div>
     <div class="kpi"><div class="k">下载中</div><div class="v" id="kDown">0</div><div class="s" id="kDownSub">-</div></div>
     <div class="kpi"><div class="k">解压中</div><div class="v" id="kExtract">0</div><div class="s">正在解压游戏本体</div></div>
-    <div class="kpi"><div class="k">排队等待</div><div class="v" id="kQueue">0</div><div class="s">待更新</div></div>
+    <div class="kpi"><div class="k">排队等待</div><div class="v" id="kQueue">0</div><div class="s">已进队未开始</div></div>
     <div class="kpi"><div class="k">近 24h 失败设备</div><div class="v" id="kFail" style="color:var(--err)">0</div><div class="s" id="kFailSub">-</div></div>
     <div class="kpi"><div class="k">已卸载</div><div class="v" id="kUninstalled">0</div><div class="s" id="kUninstalledSub">近 7 天 0</div></div>
   </div>
@@ -142,13 +142,13 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
   <div class="toolbar">
     <input id="q" placeholder="搜索设备 ID / GPU / 主机名" style="width:240px">
     <select id="fVer"><option value="">全部版本</option></select>
-    <select id="fStat"><option value="">全部状态</option><option>已完成</option><option>下载中</option><option>排队</option><option>失败</option><option>离线</option></select>
+    <select id="fStat"><option value="">全部状态</option><option>已完成</option><option>待更新</option><option>下载中</option><option>失败</option><option>离线</option></select>
     <button class="btn" onclick="STATE.q=document.getElementById('q').value;STATE.ver=document.getElementById('fVer').value;STATE.status=document.getElementById('fStat').value;STATE.page=1;loadDevices()">筛选</button>
     <span class="grow"></span><span class="hnote" id="devHint"></span>
   </div>
   <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 240px)"><table style="table-layout:fixed;width:100%">
-    <colgroup><col style="width:132px"><col style="width:132px"><col style="width:86px"><col style="width:110px"><col style="width:88px"><col><col style="width:88px"><col style="width:132px"></colgroup>
-    <thead><tr><th>设备</th><th>版本</th><th>包</th><th>状态</th><th>程序</th><th>平台 / GPU</th><th>最后心跳</th><th>诊断 / 操作</th></tr></thead>
+    <colgroup><col style="width:132px"><col style="width:152px"><col style="width:84px"><col style="width:84px"><col style="width:84px"><col><col style="width:92px"><col style="width:150px"></colgroup>
+    <thead><tr><th>设备</th><th>版本</th><th>显卡</th><th>状态</th><th>程序</th><th>平台 / GPU</th><th>最后心跳</th><th>诊断 / 操作</th></tr></thead>
     <tbody id="devBody"></tbody></table></div>
   <div class="pager"><span id="pageInfo"></span><button class="btn" onclick="page(-1)">上一页</button><button class="btn" onclick="page(1)">下一页</button></div>
 </section>
@@ -177,7 +177,7 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-size:12px}
     </div>
     <div id="upStatus" class="hnote"></div>
   </div>
-  <div class="card"><h3>客户端（壳） <span class="sub">托盘/更新/解压这些逻辑；和游戏层分开发，改壳不用重下 110MB</span></h3>
+  <div class="card"><h3>客户端（壳） <span class="sub">托盘/更新/解压这些逻辑；与游戏层共用同一个版本号，发版时同号一起发</span></h3>
     <div id="clientBox"><div class="empty">加载中</div></div></div>
   <div class="card need-admin"><h3>灰度编排 <span class="sub" id="rollSub">-</span> <span class="sub">（对游戏层生效）</span></h3>
     <div class="bar" style="margin:6px 0 10px"><i id="rollBar" style="width:100%"></i></div>
@@ -579,14 +579,18 @@ function loadDevices(){
       var diag = x.diag_at ? '<span class="pill ok">已抓取</span>'
         : (can('maintainer') ? '<button class="btn sm" onclick="event.stopPropagation();grabDiag(\'' + h(x.id) + '\')">抓诊断</button>' : '');
       var del = can('admin') ? ' <button class="btn sm" onclick="event.stopPropagation();delDevice(\'' + h(x.id) + '\')">删除</button>' : '';
+      var vShow = x.client_ver || x.ver || '-';
+      var vMis = !!(x.client_ver && x.ver && x.client_ver !== x.ver);
+      var vTxt = vMis ? ('壳 ' + x.client_ver + ' / 包 ' + x.ver + ' 未对齐') : vShow;
       return '<tr onclick="openDevice(\'' + h(x.id) + '\')">' +
-        '<td class="mono">' + h(x.id) + '</td><td>' + h(x.ver) + '</td>' +
+        '<td class="mono" title="' + h(x.id) + '">' + h(x.id) + '</td><td class="mono" title="' + h(vTxt) + '">' +
+          h(vShow) + '</td>' +
         '<td class="hnote">' + h(x.variant || '-') + '</td><td>' +
           (x.extract ? '<span class="pill run">解压中 ' + x.extract.percent + '%</span>'
             : (x.status === '下载中' && x.progress != null
               ? '<span class="pill run">下载中 ' + x.progress + '%</span>' : pill(x.status))) + '</td>' +
         '<td>' + (x.app_running ? '<span class="pill ok">运行中</span>' : '<span class="pill">已退出</span>') + '</td>' +
-        '<td class="hnote">' + devTags(x) + '</td>' +
+        '<td class="hnote" title="' + h([x.gpu || '', x.cpu || '', (x.ram_mb ? Math.round(x.ram_mb / 1024) + ' GB' : ''), x.platform || ''].filter(Boolean).join(' · ')) + '">' + devTags(x) + '</td>' +
         '<td class="hnote">' + fmtAge(x.age) + '</td>' +
         '<td>' + diag + del + '</td></tr>';
     }).join('');
@@ -855,15 +859,16 @@ function onExePicked(){
     return;
   }
   verBox.value = v;
-  btn.disabled = !(STATE.token && f.size > 1024 * 1024);
+  btn.disabled = !((STATE.session || STATE.token) && f.size > 1024 * 1024);
   st.textContent = '读到版本 ' + v + ' · ' + (f.size / 1048576).toFixed(1) + ' MB'
     + (f.size <= 1024 * 1024 ? '（文件太小，不像客户端）' : '');
-  if (!STATE.token) st.textContent += ' · 先到「设置」填管理 token';
+  if (!(STATE.session || STATE.token)) st.textContent += ' · 先登录或到「设置」填管理 token';
 }
 function uploadFile(url, file, ver, label){
   return new Promise(function(resolve, reject){
     var xhr = new XMLHttpRequest();
     xhr.open('POST', url + (ver ? ('?version=' + encodeURIComponent(ver)) : ''));
+    xhr.setRequestHeader('X-Session', STATE.session || '');
     xhr.setRequestHeader('X-Admin-Token', STATE.token || '');
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     var st = document.getElementById('upStatus');
@@ -884,7 +889,7 @@ function uploadFile(url, file, ver, label){
 function uploadClient(){
   var f = document.getElementById('exeFile').files[0];
   if (!f) { toast('warn', '先选一个 exe', ''); return; }
-  if (!STATE.token) { toast('err', '先到「设置」填管理 token', ''); return; }
+  if (!(STATE.session || STATE.token)) { toast('err', '先登录或到「设置」填管理 token', ''); return; }
   if (f.size < 1024 * 1024) { toast('warn', '这个文件太小了，不像客户端', ''); return; }
   var ver = parseVerFromName(f.name);
   if (!ver) {
@@ -957,15 +962,22 @@ async function toggleCode(code, disable){
   catch (e) { toast('err','操作失败', e.message); }
 }
 function exportCodes(){
-  fetch('api/admin/codes/export', { headers: { 'X-Admin-Token': STATE.token || '' } })
-    .then(function(r){ return r.blob(); })
+  var headers = {};
+  if (STATE.session) headers['X-Session'] = STATE.session;
+  if (STATE.token) headers['X-Admin-Token'] = STATE.token;
+  fetch('api/admin/codes/export', { headers: headers })
+    .then(function(r){
+      if (!r.ok) return r.text().then(function(t){ throw new Error(r.status + ' ' + (t || r.statusText)); });
+      return r.blob();
+    })
     .then(function(b){
       var a = document.createElement('a');
       a.href = URL.createObjectURL(b);
       a.download = 'gta6-codes.csv';
       a.click();
       URL.revokeObjectURL(a.href);
-    });
+    })
+    .catch(function(e){ toast('err', '导出失败', e.message); });
 }
 
 async function changeMyPassword(){

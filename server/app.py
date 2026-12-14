@@ -22,7 +22,7 @@ import zipfile
 from typing import Any, Iterator
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 import store
@@ -183,6 +183,7 @@ class ReportIn(BaseModel):
     ram_mb: int | None = None
     duration_s: float | None = None
     os_name: str | None = None
+    shell: str | None = None
 
 
 class BoostIn(BaseModel):
@@ -203,6 +204,7 @@ class HeartbeatIn(BaseModel):
     running: bool = True
     client_ver: str | None = None
     payload_ver: str | None = None
+    shell: str | None = None
 
 
 class RolloutIn(BaseModel):
@@ -217,6 +219,11 @@ class DiagIn(BaseModel):
     gz_b64: str
     meta: dict[str, Any] = {}
 
+
+class RebindIn(BaseModel):
+    device_id: str
+    token: str
+    code: str
 
 # ---------------- 客户端接口 ----------------
 
@@ -249,6 +256,24 @@ async def api_check_code(request: Request):
     return result
 
 
+@app.post("/api/rebind")
+def api_rebind(body: RebindIn):
+    """换绑激活码：设备拿自己的旧凭据，把绑定切到一个新的 unused 码。
+
+    旧码保持停用不复活；服务端只做绑定切换，不改停用状态。
+    """
+    _auth(body.device_id, body.token)
+    if not (body.code or "").strip():
+        raise HTTPException(status_code=400, detail="激活码为空")
+    return store.rebind_code(body.device_id, body.code, actor=body.device_id)
+
+
+@app.get("/api/entitlement")
+def api_entitlement(device_id: str, token: str):
+    """按设备查授权状态：客户端重启后靠它判断「激活码是否被停用」。"""
+    _auth(device_id, token)
+    return store.entitlement(device_id)
+
 @app.post("/api/register")
 def api_register(body: RegisterIn):
     if not body.fingerprint.strip():
@@ -274,6 +299,8 @@ def api_claim(body: ClaimIn):
     m = _manifest()
     if m is None:
         raise HTTPException(status_code=503, detail="还没发布任何版本")
+    if m.get("latest") in (m.get("revoked") or []):
+        return {"granted": False, "retry_after": ROLLOUT_RETRY, "reason": "revoked"}
     if not visible_to(body.device_id, m):
         return {"granted": False, "retry_after": ROLLOUT_RETRY, "reason": "rollout",
                 "rollout": _rollout(m)}
@@ -294,7 +321,8 @@ def api_extract(body: ExtractIn):
 def api_heartbeat(body: HeartbeatIn):
     """客户端存活上报：程序启动/心跳时 running=True，退出前 running=False。"""
     _auth(body.device_id, body.token)
-    return store.heartbeat(body.device_id, body.running, body.client_ver, body.payload_ver)
+    return store.heartbeat(body.device_id, body.running, body.client_ver, body.payload_ver,
+                           body.shell)
 
 
 @app.post("/api/progress")
@@ -308,7 +336,7 @@ def api_report(body: ReportIn):
     _auth(body.device_id, body.token)
     store.report(body.device_id, body.kind, body.version, body.ok, body.detail, body.summary,
                  body.client_ver, body.payload_ver, body.gpu, body.duration_s, body.os_name,
-                 body.cpu, body.ram_mb)
+                 body.cpu, body.ram_mb, body.shell)
     return {"ok": True}
 
 
@@ -323,7 +351,7 @@ def api_ack(payload: dict):
     device_id = payload.get("device_id", "")
     token = payload.get("token", "")
     _auth(device_id, token)
-    store.ack([int(i) for i in payload.get("ids", [])])
+    store.ack([int(i) for i in payload.get("ids", [])], device_id)
     return {"ok": True}
 
 
@@ -353,6 +381,8 @@ def api_overview():
     data["rollout"] = _rollout(m) if m else {"mode": "all", "percent": 100, "allowlist": []}
     data["client"] = _client_info(m) if m else None
     data["revoked"] = m.get("revoked") or []
+    data["shell_split"] = store.shell_split()
+    data["codes"] = store.codes_stats()
     return data
 
 
@@ -365,7 +395,9 @@ def api_devices(q: str | None = None, ver: str | None = None, status: str | None
 
 
 @app.get("/api/devices/{device_id}")
-def api_device(device_id: str):
+def api_device(device_id: str, x_admin_token: str | None = Header(default=None),
+               x_session: str | None = Header(default=None)):
+    require_admin(x_admin_token, x_session, "admin")
     detail = store.device_detail(device_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="设备不存在")
@@ -526,6 +558,28 @@ def api_rollout(body: RolloutIn, x_admin_token: str | None = Header(default=None
     return {"ok": True, "rollout": m["rollout"]}
 
 
+@app.post("/api/admin/shell-rollout")
+def api_shell_rollout(body: RolloutIn, x_admin_token: str | None = Header(default=None),
+                      x_session: str | None = Header(default=None)):
+    """壳灰度：写 manifest.client.wpf_rollout，客户端按同一套 sha256 分桶决定是否换 WPF 壳。
+
+    客户端规则：本地开关 GTA6BOX_NEW_UI=1 且服务端分桶命中，才换壳；任一方都能单独关掉。
+    """
+    require_admin(x_admin_token, x_session, "admin")
+    m = _manifest()
+    if m is None:
+        raise HTTPException(status_code=503, detail="还没发布任何版本")
+    c = m.get("client") or {}
+    old = c.get("wpf_rollout") or {"mode": "all", "percent": 0, "allowlist": []}
+    c["wpf_rollout"] = {"mode": body.mode, "percent": max(0, min(100, body.percent)),
+                        "allowlist": body.allowlist}
+    m["client"] = c
+    _manifest_save(m)
+    store.event("shell_rollout", "壳灰度 " + old.get("mode", "?") + "/" + str(old.get("percent", 0))
+                + "% -> " + body.mode + "/" + str(body.percent) + "%")
+    return {"ok": True, "wpf_rollout": c["wpf_rollout"]}
+
+
 @app.post("/api/versions/{version}/revoke")
 def api_revoke(version: str, x_admin_token: str | None = Header(default=None), x_session: str | None = Header(default=None)):
     require_admin(x_admin_token, x_session, "admin")
@@ -682,8 +736,6 @@ def _rebuild_manifest(version: str, client: dict | None, x_session: str | None =
     if variants:
         m["mode"] = "archive"
         m["variants"] = variants
-        if "nvidia" not in variants:
-            m["archive"] = next(iter(variants.values()))
     else:
         m["mode"] = "files"
     if client:
@@ -1025,6 +1077,7 @@ def _require_device(request: Request) -> None:
 
 @app.get("/f/{version}/{name:path}")
 def api_file(version: str, name: str, request: Request):
+    version = _safe_version(version)
     # 只有已注册设备能下载，链接被转发也没用
     _require_device(request)
     base = os.path.realpath(os.path.join(FILES_DIR, "payload", version))
@@ -1073,13 +1126,29 @@ def root_info():
         "<p>官网：<a href='/gta6box/'>/gta6box/</a></p></body>")
 
 
+# /ui 专用禁缓存头。只给后台页面用：浏览器不缓存，后台改一行刷一下就能看到。
+# 分发路径（/c/ 壳、/f/ 包）绝对不能带这几个头，否则 Accept-Ranges 断点续传
+# 与 CDN 缓存全部作废。
+_NO_CACHE = {
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
+
 @app.get("/ui", response_class=HTMLResponse)
 def dashboard():
+    """后台页面：每次请求现读磁盘，并且禁止浏览器/代理缓存。
+
+    不加这几个头，浏览器会一直拿缓存渲染旧页面（表头、版本列、文案全是旧的），
+    必须人肉 Ctrl+Shift+R 才更新，看起来像"改了没生效"。
+    """
     path = os.path.join(WEB_DIR, "dashboard.html")
     if not os.path.isfile(path):
-        return HTMLResponse("<h1>dashboard.html 缺失</h1>", status_code=500)
+        return HTMLResponse("<h1>dashboard.html 缺失</h1>", status_code=500,
+                            headers=_NO_CACHE)
     with open(path, "r", encoding="utf-8") as f:
-        return HTMLResponse(f.read())
+        return HTMLResponse(f.read(), headers=_NO_CACHE)
 
 
 class LoginIn(BaseModel):

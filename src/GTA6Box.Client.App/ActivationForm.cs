@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Windows.Forms;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
@@ -17,10 +17,17 @@ public sealed class ActivationForm : Form
 
     public string DeviceId { get; private set; } = "";
 
-    public ActivationForm(string root, DeviceIdentity identity, string? presetCode = null)
+    /// <summary>换码后的掩码激活码（换码模式才有）。</summary>
+    public string MaskedCode { get; private set; } = "";
+
+    /// <summary>换码模式：已注册的机器换用另一个可用码（走 /api/rebind），不新建窗口。</summary>
+    private readonly bool _rebind;
+
+    public ActivationForm(string root, DeviceIdentity identity, string? presetCode = null, bool rebind = false)
     {
         _root = root;
         _identity = identity;
+        _rebind = rebind;
         if (!string.IsNullOrWhiteSpace(presetCode))
         {
             // 探针传进来的激活码：预填并自动提交，用户不用再输一遍
@@ -28,7 +35,7 @@ public sealed class ActivationForm : Form
             Shown += async (_, _) => { await Task.Delay(200); await ActivateAsync(); };
         }
 
-        Text = "GTA6Box 激活";
+        Text = rebind ? "GTA6Box 更换激活码" : "GTA6Box 激活";
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Paint += Theme.PaintFrame;
@@ -42,7 +49,7 @@ public sealed class ActivationForm : Form
 
         var title = new Label
         {
-            Text = "请输入激活码",
+            Text = rebind ? "更换激活码" : "请输入激活码",
             Font = Theme.TitleFont,
             ForeColor = Theme.Accent,
             BackColor = Color.Transparent,
@@ -51,13 +58,16 @@ public sealed class ActivationForm : Form
         };
         var hint = new Label
         {
-            Text = "激活码由管理员提供，形如 GTA6-XXXX-XXXX-XXXX。\r\n每台电脑只需激活一次。",
+            Text = rebind
+                ? "换码后旧码立即失效，只在新码可用时换。\r\n只在游戏启动不了（提示激活码被停用）时用。"
+                : "激活码由管理员提供，形如 GTA6-XXXX-XXXX-XXXX。\r\n每台电脑只需激活一次。",
             AutoSize = true,
             ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
             Location = new Point(22, 60),
         };
 
+        if (rebind) _ok.Text = "确定";
         _code.BackColor = Theme.Card;
         _code.ForeColor = Theme.Text;
         _code.BorderStyle = BorderStyle.FixedSingle;
@@ -102,6 +112,25 @@ public sealed class ActivationForm : Form
         {
             var cfg = AppConfig.Load(_root);
             using var api = new ApiClient(cfg.Server);
+
+            // 换码：已注册的机器不走注册（会撞"一码一机"），走 RebindFlow（check-code → rebind）。
+            // 与 `--rebind-selftest` 是同一段逻辑，自测跑通的就是按钮真会走的路。
+            if (_rebind)
+            {
+                var res = await RebindFlow.RunAsync(api, _identity, code).ConfigureAwait(true);
+                if (!res.Ok)
+                {
+                    _msg.ForeColor = Color.FromArgb(185, 28, 28);
+                    _msg.Text = res.Message;
+                    _ok.Enabled = true;
+                    return;
+                }
+                MaskedCode = res.Masked;
+                DialogResult = DialogResult.OK;
+                Close();
+                return;
+            }
+
             var reg = await api.RegisterAsync(_identity.Fingerprint, UpdateClient.ClientVersion, null,
                 CancellationToken.None, code).ConfigureAwait(true);
             _identity.DeviceId = reg.DeviceId;

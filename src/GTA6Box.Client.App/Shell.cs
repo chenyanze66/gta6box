@@ -46,6 +46,27 @@ public static class Shell
     }
 
     /// <summary>一次静默同步：游戏在跑就只记录不动文件。</summary>
+    /// <summary>更新入口单飞锁：按钮与定时器都走这里，拿不到就直接返回上一次记录，不排队不叠加。</summary>
+    private static readonly System.Threading.SemaphoreSlim UpdateGate = new(1, 1);
+
+    /// <summary>「立即更新」与托盘 tick 共用的唯一入口；区别只有 force 与界面反馈。</summary>
+    public static async Task<RunRecord> RunUpdateNow(string root, string? server, Action<string>? log, System.Threading.CancellationToken ct = default)
+    {
+        if (!await UpdateGate.WaitAsync(0, ct).ConfigureAwait(false))
+        {
+            log?.Invoke("已有更新在进行，这次跳过");
+            return new RunRecord(DateTimeOffset.Now.ToString("O"), "busy", null, null, null, 0, 0);
+        }
+        try
+        {
+            return await TickAsync(root, server, log).ConfigureAwait(false);
+        }
+        finally
+        {
+            UpdateGate.Release();
+        }
+    }
+
     public static async Task<RunRecord> TickAsync(string root, string? server, Action<string>? log = null)
     {
         try
@@ -164,7 +185,10 @@ public static class Shell
             var target = Path.Combine(root, Path.GetFileName(self));
             var same = string.Equals(Path.GetFullPath(self), Path.GetFullPath(target),
                 StringComparison.OrdinalIgnoreCase);
-            if (!same) File.Copy(self, target, overwrite: true);
+            // 安装根已经有主程序 GTA6Box.exe 时**不再把自己的副本放进去**——
+            // 否则安装根会多出一个 gta6box-shell.exe，就是"新旧两份并存"。
+            if (!same && !File.Exists(Path.Combine(root, "GTA6Box.exe")))
+                File.Copy(self, target, overwrite: true);
 
             AppConfig.Load(root).Save(root);
             InstallAutostart(root, target);
@@ -232,18 +256,25 @@ public static class Shell
         try
         {
             var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "GTA6Box.lnk");
-            var shell = (dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
-            var link = shell.CreateShortcut(shortcut);
-            var exe = Path.Combine(root, Path.GetFileName(ExePath));
+            // 只在"安装完成后首次启动"建一次；已存在就不动（不覆盖用户自己的摆放/改名）
+            if (File.Exists(shortcut)) return;
+
+            // 目标必须是**安装根主 exe**：不许指向 gta6box-shell.exe、也不许指向 wpf-preview\ 之类子目录。
+            // 找不到主 exe 就干脆不建——建一个指错的快捷方式比没有更糟（今天那个白窗口图标就是这么来的）。
+            var exe = Path.Combine(root, "GTA6Box.exe");
             if (!File.Exists(exe))
             {
-                var alt = Directory.GetFiles(root, "*.exe").FirstOrDefault();
-                if (alt is not null) exe = alt;
+                Log(root, "跳过建快捷方式：安装根没有主程序 GTA6Box.exe");
+                return;
             }
+
+            var shell = (dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+            var link = shell.CreateShortcut(shortcut);
             link.TargetPath = exe;
             link.Arguments = "--show --root \"" + root + "\"";
             link.WorkingDirectory = root;
             link.Description = "GTA6Box";
+            link.IconLocation = exe + ",0";   // 空 IconLocation = 默认白窗口图标
             link.Save();
         }
         catch (Exception ex) { Log(root, "创建快捷方式失败: " + ex.Message); }
@@ -260,16 +291,19 @@ public static class Shell
         InstallAutostart(root);
 
         var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "GTA6Box.lnk");
-        if (desktopShortcut)
+        // 同一套规则：只建一次、只指向安装根主 exe、图标不许留空
+        var mainExe = Path.Combine(root, "GTA6Box.exe");
+        if (desktopShortcut && !File.Exists(shortcut) && File.Exists(mainExe))
         {
             try
             {
                 var shell = (dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
                 var link = shell.CreateShortcut(shortcut);
-                link.TargetPath = ExePath;
+                link.TargetPath = mainExe;
                 link.Arguments = "--show --root \"" + root + "\"";
-                link.WorkingDirectory = Path.GetDirectoryName(ExePath) ?? root;
+                link.WorkingDirectory = root;
                 link.Description = "GTA6Box";
+                link.IconLocation = mainExe + ",0";
                 link.Save();
             }
             catch (Exception ex) { Log(root, "创建快捷方式失败: " + ex.Message); shortcut = "(失败)"; }

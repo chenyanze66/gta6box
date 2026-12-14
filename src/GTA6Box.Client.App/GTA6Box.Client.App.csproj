@@ -9,6 +9,8 @@
     <!-- WinForms 的 InputLanguage 会请求 zh-CN(2052) 等文化，invariant 模式下会抛 CultureNotFoundException -->
     <InvariantGlobalization>false</InvariantGlobalization>
     <AssemblyName>gta6box-shell</AssemblyName>
+    <!-- 同上：调试产物加后缀，避免和安装根主程序混淆 -->
+    <AssemblyName Condition="'$(Configuration)'=='Debug'">gta6box-shell.devtest</AssemblyName>
     <RootNamespace>GTA6Box.Client.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
@@ -25,5 +27,10 @@
     <!-- 面板背景图（品牌画面），编进 exe 里，不额外落文件 -->
     <EmbeddedResource Include="Assets\panel-bg.jpg" LogicalName="GTA6Box.Panel.bg.jpg" />
     <EmbeddedResource Include="Assets\app.ico" LogicalName="GTA6Box.App.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 品牌图标：粉→青渐变方块，窗口与任务栏共用 -->
+    <!-- 视觉资源归 ui设计师 统一管：原来那个 ico 是解不出图形的坏文件，已删除；
+         Assets\app.ico（真头像，9 个尺寸 16→256）继续内嵌，资源名 GTA6Box.App.ico（ShellForm 按此名读） -->
   </ItemGroup>
 </Project>

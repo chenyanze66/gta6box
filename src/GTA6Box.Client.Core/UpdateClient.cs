@@ -1,4 +1,4 @@
-﻿using GTA6Box.Core;
+using GTA6Box.Core;
 
 namespace GTA6Box.Client.Core;
 
@@ -121,7 +121,25 @@ public sealed class UpdateClient
         // 已移除看门狗自动回滚：启动失败只上报，不再自动判坏版本/回退。
         // 原因：3 秒判定误杀过慢启动的机器，导致版本被反复回滚、永远升不上去。
 
-        var claim = await _api.ClaimAsync(_id.DeviceId, _id.Token, current, ct).ConfigureAwait(false);
+        ClaimResponse claim;
+        try
+        {
+            claim = await _api.ClaimAsync(_id.DeviceId, _id.Token, current, ct).ConfigureAwait(false);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // 服务端 401：本地凭据已失效，清掉旧凭据后保留 fingerprint 重新注册，再重试一次 claim
+            _log("设备凭据已失效（" + ex.Message + "），重新注册");
+            _id.DeviceId = "";
+            _id.Token = "";
+            SaveIdentity();
+            var reg = await _api.RegisterAsync(_id.Fingerprint, ClientVersion, current, ct).ConfigureAwait(false);
+            _id.DeviceId = reg.DeviceId;
+            _id.Token = reg.Token;
+            SaveIdentity();
+            _log("已重新注册设备: " + reg.DeviceId + (reg.IsNew ? " (新设备)" : " (已存在)"));
+            claim = await _api.ClaimAsync(_id.DeviceId, _id.Token, current, ct).ConfigureAwait(false);
+        }
         if (!claim.Granted)
         {
             var wait = claim.RetryAfter ?? 120;
@@ -177,10 +195,21 @@ public sealed class UpdateClient
             _log("  " + p.Phase + " " + Percent(p) + "% " + (p.File ?? ""));
         });
 
-        // 服务端标了 archive 就走整包：下载一个 zip 再本地解压，省一半带宽
-        var result = manifest is { Mode: "archive", Archive: not null }
-            ? await engine.ApplyArchiveAsync(WithPickedArchive(manifest), progress, ct).ConfigureAwait(false)
-            : await engine.ApplyAsync(manifest, progress, ct).ConfigureAwait(false);
+        ApplyResult result;
+        try
+        {
+            // 服务端标了 archive 就走整包：下载一个 zip 再本地解压，省一半带宽
+            result = manifest is { Mode: "archive", Archive: not null }
+                ? await engine.ApplyArchiveAsync(WithPickedArchive(manifest), progress, ct).ConfigureAwait(false)
+                : await engine.ApplyAsync(manifest, progress, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            ClearProgress();
+            _log("更新异常: " + ex.Message);
+            await ReportAsync("apply_failed", manifest.Latest, false, ex.Message, ct).ConfigureAwait(false);
+            return new ClientRun(false, false, ex.Message, 0, current, null, 0);
+        }
         if (!result.Success)
         {
             ClearProgress();
@@ -259,21 +288,24 @@ public sealed class UpdateClient
         }
         catch { }
     }
-    /// <summary>按本机显卡厂商挑 variants 里的包；没有对应项就回落到默认 archive。</summary>
+    /// <summary>按本机显卡厂商挑 variants 里的包；variants 非空但缺本厂商的包时直接报错，绝不回落默认 archive。</summary>
     private static Manifest WithPickedArchive(Manifest manifest)
     {
         if (manifest.Variants is not { Count: > 0 }) return manifest;
         var vendor = DetectVendor();
-        if (vendor is not null && manifest.Variants.TryGetValue(vendor, out var picked) && picked is not null)
-        {
-            manifest.Archive = picked;
-            manifest.Mode = "archive";
-        }
+        if (vendor is null || !manifest.Variants.TryGetValue(vendor, out var picked) || picked is null)
+            throw new InvalidOperationException("没有本机显卡对应的运行环境包");
+        manifest.Archive = picked;
+        manifest.Mode = "archive";
         return manifest;
     }
 
     private static string? DetectVendor()
     {
+        // PCI 优先：卡名可能被改过（本机实读：name 写 GTX 1050 Ti，PCI 却是 ven_10de&dev_2f04 = 50 系）
+        var pci = GpuPci.Read();
+        if (pci is not null && pci.Vendor.Length > 0) return pci.Vendor;
+
         var gpu = (ApiClient.GpuText ?? Environment.GetEnvironmentVariable("GTA6BOX_GPU") ?? string.Empty).ToLowerInvariant();
         if (gpu.Contains("nvidia") || gpu.Contains("geforce") || gpu.Contains("rtx") || gpu.Contains("gtx")) return "nvidia";
         if (gpu.Contains("amd") || gpu.Contains("radeon")) return "amd";

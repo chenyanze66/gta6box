@@ -9,6 +9,16 @@ $sol = Join-Path $repo 'GTA6Box.sln'
 & dotnet build $sol -c Release --nologo -v q 2>&1 | Select-String 'error' | ForEach-Object { Write-Host ('  ' + $_.Line) }
 if ($LASTEXITCODE -ne 0) { Write-Host '  构建失败'; $fail = 1 } else { Write-Host '  构建通过' }
 
+Write-Host '[build] 运行库 GTA6Box.Runtime'
+$runtimeProj = Join-Path $repo 'src\GTA6Box.Runtime\GTA6Box.Runtime.csproj'
+& dotnet build $runtimeProj -c Release --nologo -v q 2>&1 | Select-String 'error' | ForEach-Object { Write-Host ('  ' + $_.Line) }
+if ($LASTEXITCODE -ne 0) { Write-Host '  构建失败'; $fail = 1 } else { Write-Host '  构建通过' }
+
+Write-Host '[build] 发布壳 GTA6Box.Shell.Wpf'
+$wpfProj = Join-Path $repo 'src\GTA6Box.Shell.Wpf\GTA6Box.Shell.Wpf.csproj'
+& dotnet build $wpfProj -c Release --nologo -v q 2>&1 | Select-String 'error' | ForEach-Object { Write-Host ('  ' + $_.Line) }
+if ($LASTEXITCODE -ne 0) { Write-Host '  构建失败'; $fail = 1 } else { Write-Host '  构建通过' }
+
 Write-Host '[build] 服务端 Python 语法'
 $py = Get-Command python -ErrorAction SilentlyContinue
 if (-not $py) { Write-Host '  找不到 python，跳过'; } else {

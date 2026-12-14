@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using GTA6Box.Client.App;
 using GTA6Box.Client.Core;
 using GTA6Box.Core;
@@ -10,6 +10,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // 换码自测：**必须在任何 WinForms 初始化之前**返回——晚一步就会起窗口/托盘，
+        // 门禁里绝不允许弹窗（老板的原话：「不要再打开客户端到前台影响我打游戏」）。
+        for (int i = 0; i < args.Length; i++)
+            if (args[i] == "--rebind-selftest" && i + 1 < args.Length)
+                return RebindSelftest.Run(args[i + 1]);
+
         try { Console.OutputEncoding = Encoding.UTF8; } catch { }
         var opts = Parse(args);
         var root = Get(opts, "root") ?? Shell.DefaultRoot();
@@ -36,6 +42,31 @@ internal static class Program
             Console.WriteLine("gta6box-shell [--tray] [--install] [--tick] [--root 目录] [--server URL]");
             Console.WriteLine("  --install   装好目录/配置/自启/桌面快捷方式，并跑一次同步");
             Console.WriteLine("  --tick      只跑一次静默同步");
+            return 0;
+        }
+
+        // 新界面预览开关（重构期用，验证完后转为默认）
+        if (Environment.GetEnvironmentVariable("GTA6BOX_NEW_UI") == "1")
+        {
+            ApplicationConfiguration.Initialize();
+            var host = new RuntimeHost(root);
+            try
+            {
+                var cfg0 = AppConfig.Load(root);
+                if (!string.IsNullOrWhiteSpace(cfg0.GameDir)) host.Attach(cfg0.GameDir!);
+            }
+            catch { }
+            try
+            {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += (_, ex) => File.AppendAllText(@"D:\newui-error.txt", DateTime.Now + " UI异常: " + ex.Exception + Environment.NewLine);
+                Application.Run(new Ui.ShellForm(host));
+            }
+            catch (Exception ex)
+            {
+                File.AppendAllText(@"D:\newui-error.txt", DateTime.Now + " 启动异常: " + ex + Environment.NewLine);
+                throw;
+            }
             return 0;
         }
 
@@ -80,6 +111,7 @@ internal static class Program
         {
             try { Shell.Log(launchRoot, "未处理异常: " + e.ExceptionObject); } catch { }
         };
+
         // 没激活就只显示激活窗口，别的什么都不给
         // 启动先清缓存：旧版本的半截下载、解压临时目录、过旧的版本目录
         try

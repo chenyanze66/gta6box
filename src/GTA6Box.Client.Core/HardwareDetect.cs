@@ -9,15 +9,33 @@ public static class HardwareDetect
     public sealed record Info(string Gpu, int VramMb, int Width, int Height, int RefreshHz,
         string Cpu = "", int Cores = 0, int RamMb = 0)
     {
-        public string Vendor =>
-            Gpu.Contains("nvidia", StringComparison.OrdinalIgnoreCase) ||
-            Gpu.Contains("geforce", StringComparison.OrdinalIgnoreCase) ||
-            Gpu.Contains("rtx", StringComparison.OrdinalIgnoreCase) ||
-            Gpu.Contains("gtx", StringComparison.OrdinalIgnoreCase) ? "nvidia"
-            : Gpu.Contains("amd", StringComparison.OrdinalIgnoreCase) ||
-              Gpu.Contains("radeon", StringComparison.OrdinalIgnoreCase) ? "amd"
-            : Gpu.Contains("intel", StringComparison.OrdinalIgnoreCase) ||
-              Gpu.Contains("arc", StringComparison.OrdinalIgnoreCase) ? "intel"
+        /// <summary>
+        /// 厂商：**只认 PCI VendorID**。卡名可能被改过——本机实读就有一条
+        /// `name=NVIDIA GeForce GTX 1050 Ti` 而 `pci=ven_10de&amp;dev_2f04`（50 系 Blackwell），
+        /// 按名字判会把 50 系当成 10 系（MFG、预设、variant 全错）。
+        /// </summary>
+        public string Vendor
+        {
+            get
+            {
+                var pci = GpuPci.Read();
+                if (pci is not null && pci.Vendor.Length > 0) return pci.Vendor;
+                return VendorFromName(Gpu);   // 只有读不到 PCI 时才退回名字（兜底，不是判据）
+            }
+        }
+
+        /// <summary>架构：PCI 优先；读不到才用名字猜（同样只是兜底）。</summary>
+        public GpuArch Arch => GpuPci.Read()?.Arch ?? GpuPci.ArchFromName(Gpu) ?? GpuArch.Unknown;
+
+        private static string VendorFromName(string gpu) =>
+            gpu.Contains("nvidia", StringComparison.OrdinalIgnoreCase) ||
+            gpu.Contains("geforce", StringComparison.OrdinalIgnoreCase) ||
+            gpu.Contains("rtx", StringComparison.OrdinalIgnoreCase) ||
+            gpu.Contains("gtx", StringComparison.OrdinalIgnoreCase) ? "nvidia"
+            : gpu.Contains("amd", StringComparison.OrdinalIgnoreCase) ||
+              gpu.Contains("radeon", StringComparison.OrdinalIgnoreCase) ? "amd"
+            : gpu.Contains("intel", StringComparison.OrdinalIgnoreCase) ||
+              gpu.Contains("arc", StringComparison.OrdinalIgnoreCase) ? "intel"
             : "unknown";
 
         /// <summary>CPU + 内存一行，给上报和日志用。</summary>
@@ -41,6 +59,14 @@ public static class HardwareDetect
         var (cpu, cores) = QueryCpu();
         var ramMb = (int)(MemoryInfo.TotalPhysical / 1048576);
         var info = new Info(gpu, vram, w, h, hz, cpu, cores, ramMb);
+        // 卡名与 PCI 判出来的架构矛盾 → 留一条 ASCII 痕（老板那台就是改了名的 5060，
+        // 本机也有一条：name 写 GTX 1050 Ti，PCI 是 ven_10de&dev_2f04 = 50 系）。
+        try
+        {
+            var pci = GpuPci.Read();
+            if (pci is not null && pci.NameMismatch) ClientLog.Append(root, GpuPci.MismatchLine(pci));
+        }
+        catch { }
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
@@ -119,62 +145,121 @@ public static class HardwareDetect
     private static (string name, int vramMb) QueryGpu(string root)
     {
         var cache = Path.Combine(root, "data", "gpu.txt");
+        var liveName = GpuName();
+
+        // 缓存带版本：v2|name|mb。老格式（name|mb）一律不认——之前那版把"全机最大显存"配到卡名上，
+        // 已经把手里的 4GB 卡写成了 8151MB（判成 8GB 档 → 1080p → 显存爆 → DXGI_ERROR_DEVICE_REMOVED）。
         try
         {
             if (File.Exists(cache))
             {
                 var parts = File.ReadAllText(cache).Trim().Split('|');
-                if (parts.Length == 2 && int.TryParse(parts[1], out var vm))
-                    return (parts[0], vm);
+                if (parts.Length == 3 && parts[0] == "v2" && int.TryParse(parts[2], out var vm)
+                    && vm >= 512 && vm <= 65536)
+                    return (parts[1], vm);
             }
         }
         catch { }
 
+        // ① nvidia-smi 优先：报的是真实独显显存，唯一可信来源
+        var smi = NvidiaSmiTotalMb();
+        if (smi > 0) { SaveGpuCache(cache, liveName, smi); return (liveName, smi); }
+
+        // ② 注册表：**按名字匹配**取这张卡自己的 qwMemorySize。
+        //    老脚本是 foreach 每张卡都取"全机最大值"，名字与容量根本不是一对（本机实读：
+        //    GTX 1050 Ti => 12820938752，12GB 的值挂在 1050 Ti 名下）。
+        var reg = RegistryVramMb(liveName);
+        if (reg > 0) { SaveGpuCache(cache, liveName, reg); return (liveName, reg); }
+
+        // ③ AdapterRAM 兜底：32 位字段，4GB 及以上溢出（4294967295 / 4095MB），此时按"读不出来"处理
+        var legacy = VramMbLegacy(root);
+        if (legacy > 0) { SaveGpuCache(cache, liveName, legacy); return (liveName, legacy); }
+
+        return (liveName, 0);   // 读不出来 → 由 VramProfile.Resolve 走保守档，不猜
+    }
+
+    private static void SaveGpuCache(string cache, string name, int mb)
+    {
         try
         {
-            var script = @"$ErrorActionPreference='SilentlyContinue';
-$gpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft Basic' } | Select-Object -ExpandProperty Name);
-$mem = @(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\*' |
-    Where-Object { $_.DriverDesc } |
-    ForEach-Object { [pscustomobject]@{ Name = $_.DriverDesc; Bytes = [int64]$_.'HardwareInformation.qwMemorySize' } });
-$best = $null; $bestScore = -1;
-foreach ($g in $gpus) {
-    $score = 0;
-    if ($g -match 'RTX|GTX|GeForce|Radeon RX|Arc') { $score += 10 }
-    if ($g -match 'NVIDIA|AMD|Intel Arc') { $score += 5 }
-    if ($g -match 'Radeon\(TM\) Graphics|UHD|Iris|Vega') { $score -= 10 }
-    $bytes = ($mem | Measure-Object -Property Bytes -Maximum).Maximum;
-    if (-not $bytes) { $bytes = 0 }
-    if ($score -gt $bestScore) { $bestScore = $score; $best = [pscustomobject]@{ Name = $g; Bytes = $bytes } }
-}
-if (-not $best) { '' } else { ($best.Name + '|' + [int64]($best.Bytes / 1MB)) }";
-            var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe")
+            Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
+            File.WriteAllText(cache, "v2|" + name + "|" + mb);
+        }
+        catch { }
+    }
+
+    /// <summary>nvidia-smi 报的显存总量（MB）。没有 nvidia-smi / 非 N 卡返回 0。</summary>
+    private static int NvidiaSmiTotalMb()
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("nvidia-smi")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
             };
-            psi.ArgumentList.Add("-NoProfile");
-            psi.ArgumentList.Add("-Command");
-            psi.ArgumentList.Add(script);
+            psi.ArgumentList.Add("--query-gpu=memory.total");
+            psi.ArgumentList.Add("--format=csv,noheader,nounits");
             using var p = System.Diagnostics.Process.Start(psi);
-            if (p is null) return (GpuName(), 0);
+            if (p is null) return 0;
             var text = p.StandardOutput.ReadToEnd().Trim();
-            p.WaitForExit(10000);
-            if (text.Contains('|'))
+            p.WaitForExit(4000);
+            foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
-                var parts = text.Split('|');
-                var name = parts[0].Trim();
-                int.TryParse(parts[1].Trim(), out var mb);
-                if (name.Length > 0)
-                {
-                    try { Directory.CreateDirectory(Path.GetDirectoryName(cache)!); File.WriteAllText(cache, name + "|" + mb); } catch { }
-                    return (name, mb);
-                }
+                var s = line.Trim().TrimEnd('\r');
+                if (int.TryParse(s, out var mb) && mb >= 512 && mb <= 65536) return mb;
             }
         }
         catch { }
-        return (GpuName(), 0);
+        return 0;
+    }
+
+    /// <summary>注册表里**与这张卡同名**的 qwMemorySize（MB）。名字对不上的一律不取。</summary>
+    private static int RegistryVramMb(string gpuName)
+    {
+        try
+        {
+            using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+            if (cls is null) return 0;
+
+            long best = 0;
+            foreach (var sub in cls.GetSubKeyNames())
+            {
+                using var k = cls.OpenSubKey(sub);
+                var desc = k?.GetValue("DriverDesc") as string ?? "";
+                if (desc.Length == 0 || !SameGpu(desc, gpuName)) continue;
+
+                var raw = k!.GetValue("HardwareInformation.qwMemorySize");
+                long bytes = raw switch
+                {
+                    long l => l,
+                    int i => (uint)i,
+                    string s when long.TryParse(s, out var v) => v,
+                    _ => 0,
+                };
+                if (bytes > best) best = bytes;
+            }
+            var mb = (int)(best / 1024 / 1024);
+            // 值域校验：残留驱动项 / 虚拟显示器会给出离谱值
+            return mb >= 512 && mb <= 65536 ? mb : 0;
+        }
+        catch { return 0; }
+    }
+
+    /// <summary>两张卡是不是同一张：去标点与大小写后互相包含。</summary>
+    private static bool SameGpu(string a, string b)
+    {
+        static string Norm(string s)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var c in s) if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+            return sb.ToString();
+        }
+        var x = Norm(a);
+        var y = Norm(b);
+        return x.Length > 4 && y.Length > 4 && (x.Contains(y) || y.Contains(x));
     }
 
     private static int VramMbLegacy(string root)
@@ -209,6 +294,7 @@ if (-not $best) { '' } else { ($best.Name + '|' + [int64]($best.Bytes / 1MB)) }"
             p.WaitForExit(8000);
             if (long.TryParse(text, out var bytes) && bytes > 0)
             {
+                if (!AdapterRamUsable(bytes)) return 0;
                 var mb = (int)(bytes / 1024 / 1024);
                 try { File.WriteAllText(cache, mb.ToString()); } catch { }
                 return mb;
@@ -216,6 +302,18 @@ if (-not $best) { '' } else { ($best.Name + '|' + [int64]($best.Bytes / 1MB)) }"
         }
         catch { }
         return 0;
+    }
+
+    /// <summary>
+    /// `AdapterRAM` 读出来的值是否可信。它是 **32 位有符号**字段：4GB 及以上会溢出成
+    /// `4294967295`（≈4095MB），而 4GB 的真值也落在同一区间、无法区分——两种情况都判不可信，
+    /// 交给上层走保守档，绝不拿它当"8GB 卡"去给 1080p 预设。
+    /// </summary>
+    public static bool AdapterRamUsable(long bytes)
+    {
+        var mb = bytes / 1024 / 1024;
+        if (mb >= 4000 && mb <= 4300) return false;
+        return mb >= 512 && mb <= 65536;
     }
 
     private static (string Name, int Cores) QueryCpu()

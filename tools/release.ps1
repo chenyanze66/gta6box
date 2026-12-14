@@ -22,15 +22,88 @@ if (-not $SkipBuild) {
     Write-Host '[1/6] 构建客户端'
     $out = Join-Path $env:TEMP ('gta6-release-' + $Version)
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }
-    dotnet publish (Join-Path $repo 'src\GTA6Box.Client.App\GTA6Box.Client.App.csproj') -c Release -r win-x64 `
-        --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+    dotnet publish (Join-Path $repo 'src\GTA6Box.Shell.Wpf\GTA6Box.Shell.Wpf.csproj') -c Release -r win-x64 `
+        --self-contained true -p:PublishSingleFile=true `
         -p:IncludeNativeLibrariesForSelfExtract=true -o $out --nologo -v q | Out-Null
-    Copy-Item (Join-Path $out 'gta6box-shell.exe') $dist -Force
+    Copy-Item (Join-Path $out 'gta6box-shell-wpf.exe') $dist -Force
 }
 $ver = (Get-Item $dist).VersionInfo.ProductVersion
 if ($ver -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{4}$') { throw "客户端版本号不合法: $ver" }
 $Version = $ver
 Write-Host ('     版本: ' + $Version)
+
+# 上传前包结构前检：必须在 [2/6] 打包之前通过，缺件或版本不一致时不打包、不上传。
+$payloadRoot = $PayloadDir
+if (-not (Test-Path -LiteralPath $payloadRoot -PathType Container)) {
+    throw ('运行环境目录不存在：' + $payloadRoot)
+}
+$payloadProblems = @()
+$larpPath = Join-Path $payloadRoot 'bin\larp.exe'
+if (-not (Test-Path -LiteralPath $larpPath -PathType Leaf)) {
+    $payloadProblems += '缺少 bin\larp.exe'
+} else {
+    $larpBytes = (Get-Item -LiteralPath $larpPath).Length
+    $larpMinBytes = 15 * 1MB
+    if ($larpBytes -lt $larpMinBytes) {
+        $payloadProblems += ('bin\larp.exe 只有 ' + $larpBytes + ' 字节，小于 15MB（' + $larpMinBytes + ' 字节）')
+    }
+}
+$binDir = Join-Path $payloadRoot 'bin'
+if (-not (Test-Path -LiteralPath $binDir -PathType Container)) {
+    $payloadProblems += '缺少 bin 目录'
+} else {
+    $binCount = @(Get-ChildItem -LiteralPath $binDir -Recurse -File).Count
+    if ($binCount -lt 200) {
+        $payloadProblems += ('bin 目录下只有 ' + $binCount + ' 个文件，少于 200 个')
+    }
+}
+foreach ($requiredFile in @('runtime.json', 'play.ps1', 'quality-preset.ps1')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $payloadRoot $requiredFile) -PathType Leaf)) {
+        $payloadProblems += ('缺少 ' + $requiredFile)
+    }
+}
+$modsDir = Join-Path $payloadRoot 'mods'
+if (-not (Test-Path -LiteralPath $modsDir -PathType Container)) {
+    $payloadProblems += '缺少 mods 目录'
+} else {
+    $modsCount = @(Get-ChildItem -LiteralPath $modsDir -Recurse -File).Count
+    if ($modsCount -lt 50) {
+        $payloadProblems += ('mods 目录下只有 ' + $modsCount + ' 个文件，少于 50 个')
+    }
+}
+# 版本一致性：与 pack-payload 同口径，仅忽略前导 v 与大小写；dev 后缀保留。
+$runtimePath = Join-Path $payloadRoot 'runtime.json'
+$playPath = Join-Path $payloadRoot 'play.ps1'
+if ((Test-Path -LiteralPath $runtimePath -PathType Leaf) -and (Test-Path -LiteralPath $playPath -PathType Leaf)) {
+    $runtimeInfo = $null
+    $runtimeParsed = $false
+    try {
+        $runtimeInfo = Get-Content -LiteralPath $runtimePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $runtimeParsed = $true
+    } catch {
+        $payloadProblems += ('runtime.json 不是有效 JSON：' + $_.Exception.Message)
+    }
+    $firstLine = [string](Get-Content -LiteralPath $playPath -TotalCount 1 -Encoding UTF8)
+    $playVerMatch = [regex]::Match($firstLine, 'v?(\d+\.\d+\.\d+[A-Za-z]*)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $runtimeVersion = ''
+    if ($runtimeParsed) {
+        if ($null -ne $runtimeInfo -and $null -ne $runtimeInfo.version) { $runtimeVersion = ([string]$runtimeInfo.version).Trim() }
+        if (-not $runtimeVersion) { $payloadProblems += 'runtime.json 缺 version' }
+    }
+    if (-not $playVerMatch.Success) {
+        $payloadProblems += 'play.ps1 第一行找不到版本号'
+    }
+    if ($runtimeVersion -and $playVerMatch.Success) {
+        $normRuntime = $runtimeVersion.TrimStart('v', 'V').ToLowerInvariant()
+        $normPlay = $playVerMatch.Groups[1].Value.TrimStart('v', 'V').ToLowerInvariant()
+        if ($normRuntime -ne $normPlay) {
+            $payloadProblems += ('版本不一致：runtime.json.version=' + $runtimeVersion + '，play.ps1 第一行=' + $playVerMatch.Groups[1].Value)
+        }
+    }
+}
+if ($payloadProblems.Count -gt 0) {
+    throw ('运行环境包前检失败（' + $payloadRoot + '）：' + ($payloadProblems -join '；'))
+}
 
 Write-Host '[2/6] 打包运行环境'
 $zip = Join-Path $env:TEMP ('payload-' + $Version + '.zip')
@@ -52,7 +125,8 @@ if (-not $j1.ok) { throw ('运行环境上传失败: ' + $r1) }
 Write-Host ('     ' + $j1.files + ' 文件 / ' + [math]::Round($j1.bytes/1MB,1) + ' MB, zip ' + [math]::Round($j1.archive.size/1MB,1) + ' MB')
 
 Write-Host '[4/6] 上传客户端（同号）'
-$r2 = curl.exe -sS --max-time 300 -X POST -H ('X-Admin-Token: ' + $tok) `
+# 148MB 按服务器实测上行 205 KB/s 约需 12 分钟，300 秒必然超时；与运行环境同一口径给 900。
+$r2 = curl.exe -sS --max-time 900 -X POST -H ('X-Admin-Token: ' + $tok) `
     -H 'Content-Type: application/octet-stream' --data-binary ('@' + $dist) `
     ($AdminBase + '/api/admin/upload/client?version=' + $Version)
 $j2 = $r2 | ConvertFrom-Json
@@ -74,8 +148,38 @@ if ($PayloadDirAmd) {
 Write-Host '[5/6] 全员放行 + 官网同步'
 $null = Invoke-WebRequest ($AdminBase + '/api/rollout') -Method Post -Headers @{'X-Admin-Token'=$tok} `
     -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes('{"mode":"all","percent":100}')) -UseBasicParsing
-scp -i $Key $dist ($Srv + ':' + $SiteFiles + '/GTA6Box.exe')
-ssh -i $Key $Srv ('chmod 644 ' + $SiteFiles + '/GTA6Box.exe')
+# 官网那份和 /c/ 里那份是同一个字节，重新 scp 148MB 要十几分钟、纯属浪费。
+# 两个目录在同一个文件系统（实测设备号同为 /dev/vda3），ln -f 秒完成、不多占空间。
+$clientDir = '/opt/gta6/files/client'
+# 不靠版本号拼文件名：直接从刚更新过的 manifest 里取 client.url 的真实文件名，
+# 服务端怎么命名就用什么，避免"命名规则与假设不一致"导致硬链接找不到源。
+$urlLeaf = ''
+try {
+    $latestNow = curl.exe -s --max-time 20 ($Server + '/api/latest') | ConvertFrom-Json
+    if ($latestNow.client.url) { $urlLeaf = (($latestNow.client.url -split '/') | Where-Object { $_ }) | Select-Object -Last 1 }
+} catch { $urlLeaf = '' }
+if (-not $urlLeaf) { throw '取不到 client.url，无法确定 /c/ 里的壳文件名，停发版（不做 scp 兜底，避免白传 148MB）' }
+# 这个文件名来自服务端返回，会被拼进远端 shell 命令，必须白名单校验，不许带任何元字符。
+if ($urlLeaf -notmatch '^[A-Za-z0-9._-]+$') { throw ('client.url 文件名含非法字符，拒绝拼进远端命令：' + $urlLeaf) }
+$remoteLeaf = $urlLeaf
+Write-Host ('     /c/ 壳文件名（取自 manifest client.url）：' + $remoteLeaf)
+$lnCmd = 'test -f ' + $clientDir + '/' + $remoteLeaf + ' && ln -f ' + $clientDir + '/' + $remoteLeaf + ' ' + $SiteFiles + '/GTA6Box.exe && chmod 644 ' + $SiteFiles + '/GTA6Box.exe && stat -c %s ' + $SiteFiles + '/GTA6Box.exe'
+Write-Host ('     硬链接：' + $clientDir + '/' + $remoteLeaf + ' -> ' + $SiteFiles + '/GTA6Box.exe')
+$eapSite = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+$lnOut = ssh -i $Key $Srv $lnCmd 2>&1 | Out-String
+$lnRc = $LASTEXITCODE
+$ErrorActionPreference = $eapSite
+if ($lnOut.Trim()) { Write-Host ('     ' + $lnOut.Trim()) }
+if ($lnRc -ne 0) {
+    # 排障信息直接给到位：列出 client 目录现有文件，人工一眼看出服务端实际落盘名。
+    $ErrorActionPreference = 'Continue'
+    $lsOut = ssh -i $Key $Srv ('ls -l ' + $clientDir) 2>&1 | Out-String
+    $ErrorActionPreference = $eapSite
+    Write-Host ('     ' + $clientDir + ' 现有文件：')
+    if ($lsOut.Trim()) { Write-Host ('     ' + ($lsOut.Trim() -replace "`n", "`n     ")) }
+    throw ('官网硬链接失败（退出码 ' + $lnRc + '）：源 ' + $clientDir + '/' + $remoteLeaf + ' 不存在或链接失败。官网 GTA6Box.exe 仍是旧版本，需要人工处理；不做 scp 兜底，避免又白传 148MB')
+}
 
 Write-Host '[6/6] 校验'
 $m = curl.exe -s --max-time 20 ($Server + '/api/latest') | ConvertFrom-Json

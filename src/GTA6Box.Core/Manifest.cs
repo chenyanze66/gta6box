@@ -40,6 +40,12 @@ public sealed class ClientInfo
     [JsonPropertyName("url")] public string Url { get; set; } = "";
     [JsonPropertyName("sha256")] public string Sha256 { get; set; } = "";
     [JsonPropertyName("size")] public long Size { get; set; }
+
+    /// <summary>
+    /// 壳灰度分桶：{ mode: "all"|"percent", percent: int, allowlist: [device_id] }。
+    /// 原样保留 JsonElement：**字段缺失 = ValueKind Undefined = 0%**，绝不当默认放行。
+    /// </summary>
+    [JsonPropertyName("wpf_rollout")] public JsonElement WpfRollout { get; set; }
 }
 
 public sealed class ArchiveInfo
