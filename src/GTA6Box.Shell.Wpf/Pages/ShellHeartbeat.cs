@@ -25,8 +25,19 @@ internal static class ShellHeartbeat
     /// <summary>心跳间隔（旧壳同值）。</summary>
     public const int IntervalMs = 60_000;
 
+    /// <summary>退出上报 running=false 的最长等待（旧壳 3 秒）。</summary>
+    private const int ExitTimeoutMs = 3000;
+
     private static DispatcherTimer? _timer;
     private static string _root = "";
+
+    // 发送必须串行：定时 Tick、启动即报、退出上报共用同一把闸门，
+    // 否则退出时一条晚到的 running=true 可能压在 running=false 之后把设备重新标在线。
+    private static readonly SemaphoreSlim SendGate = new(1, 1);
+    private static readonly object StateGate = new();
+    private static CancellationTokenSource _sessionCts = new();
+    /// <summary>一旦进入退出流程就置位：之后任何 running=true 都不再发送（在闸门内二次检查）。</summary>
+    private static volatile bool _stopping;
 
     /// <summary>测试用：注入上报实现（mock 计数 / 返回失败），不注入就走真实 ApiClient。</summary>
     internal static Func<bool, Task<bool>>? SenderForTest;
@@ -41,28 +52,84 @@ internal static class ShellHeartbeat
         _root = root;
         SentCount = 0;
         LastSentRunning = -1;
+        lock (StateGate)
+        {
+            try { _sessionCts.Cancel(); } catch { }
+            _sessionCts = new CancellationTokenSource();
+            _stopping = false;
+        }
         try { _timer?.Stop(); } catch { }
 
         var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(IntervalMs) };
-        t.Tick += async (_, _) => await SendOnce(true).ConfigureAwait(false);
+        t.Tick += async (_, _) =>
+        {
+            try { await SendOnce(true).ConfigureAwait(false); } catch { }
+        };
         _timer = t;
         t.Start();
 
         _ = SendOnce(true);       // ① 启动即报，不等第一个 Tick
     }
 
-    /// <summary>退出时调用：停表 + 同步尽力发出 running=false。</summary>
+    /// <summary>
+    /// 退出时调用：先停表并置退出标志 → 取消在途 true → 等在途请求（串行闸门）结束 →
+    /// 再发 running=false，最多等 3 秒。退出流程开始后不会再有任何 true 进入发送阶段。
+    /// </summary>
     public static void StopAndReportExit()
     {
+        _stopping = true;
         try { _timer?.Stop(); } catch { }
         try { _timer = null; } catch { }
-        try { Task.Run(() => SendOnce(false)).Wait(1500); } catch { }
+        try { lock (StateGate) _sessionCts.Cancel(); } catch { }
+
+        try
+        {
+            var exitTask = Task.Run(async () =>
+            {
+                try
+                {
+                    // 等在途请求释放闸门；若它一直不结束，最多等到总超时，不会与 false 并发发出。
+                    if (!await SendGate.WaitAsync(ExitTimeoutMs).ConfigureAwait(false)) return;
+                    try { await SendCoreAsync(false, CancellationToken.None).ConfigureAwait(false); }
+                    finally { SendGate.Release(); }
+                }
+                catch { }
+            });
+            exitTask.Wait(ExitTimeoutMs + 250);
+        }
+        catch { }
     }
 
     public static async Task<bool> SendOnce(bool running)
     {
+        CancellationToken token = CancellationToken.None;
+        if (running)
+        {
+            lock (StateGate)
+            {
+                if (_stopping) return false;   // 退出后永不再发 true
+                token = _sessionCts.Token;
+            }
+        }
+        try { await SendGate.WaitAsync(token).ConfigureAwait(false); }
+        catch { return false; }   // 等闸门期间退出被取消：直接放弃，不发送
         try
         {
+            if (running && _stopping) return false;   // 拿到闸门后二次确认（消除与 Stop 的竞态）
+            return await SendCoreAsync(running, running ? token : CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { SendGate.Release(); } catch { }
+        }
+    }
+
+    /// <summary>调用方必须持有 SendGate。所有异常都在这里吃掉。</summary>
+    private static async Task<bool> SendCoreAsync(bool running, CancellationToken ct)
+    {
+        try
+        {
+            if (running && (ct.IsCancellationRequested || _stopping)) return false;
             if (SenderForTest is not null)
             {
                 var okTest = await SenderForTest(running).ConfigureAwait(false);
@@ -79,7 +146,7 @@ internal static class ShellHeartbeat
             var cfg = AppConfig.Load(_root);
             using var api = new ApiClient(cfg.Server, TimeSpan.FromSeconds(8));
             await api.HeartbeatAsync(id.DeviceId, id.Token, running,
-                UpdateClient.ClientVersion, paths.ReadCurrent(), CancellationToken.None).ConfigureAwait(false);
+                UpdateClient.ClientVersion, paths.ReadCurrent(), ct).ConfigureAwait(false);
             SentCount++;
             LastSentRunning = running ? 1 : 0;
             return true;

@@ -116,6 +116,14 @@ Write-Host ('     ' + [math]::Round((Get-Item $zip).Length/1MB,1) + ' MB')
 $tok = (ssh -i $Key $Srv 'grep GTA6_ADMIN_TOKEN /opt/gta6/.env | cut -d= -f2').Trim()
 if (-not $tok) { throw '取不到 admin token' }
 
+# Publish-failure rollback (2026-12-15): upload endpoints switch the live manifest immediately; back up the old manifest on the server first and restore it on any failure.
+$manifestBak = '/opt/gta6/files/manifest.pre-' + $Version + '.json'
+$bkOut = ssh -i $Key $Srv ('test -f /opt/gta6/files/manifest.json && cp -a /opt/gta6/files/manifest.json ' + $manifestBak + ' && echo manifest-backed-up') 2>&1 | Out-String
+if ($bkOut -notmatch 'manifest-backed-up') { throw 'pre-release manifest backup failed; nothing uploaded' }
+Write-Host ('     manifest backup -> ' + $manifestBak)
+
+try {
+
 Write-Host '[3/6] 上传运行环境（同号）'
 $r1 = curl.exe -sS --max-time 900 -X POST -H ('X-Admin-Token: ' + $tok) `
     -H 'Content-Type: application/octet-stream' --data-binary ('@' + $zip) `
@@ -189,3 +197,12 @@ if ($m.latest -ne $Version -or $m.client.version -ne $Version) {
 Write-Host ('     manifest latest=' + $m.latest + '  client=' + $m.client.version + '  mode=' + $m.mode)
 Write-Host ('     压缩包 ' + [math]::Round($m.archive.size/1MB,1) + ' MB / 客户端 ' + [math]::Round($m.client.size/1MB,1) + ' MB')
 Write-Host '发布完成'
+} catch {
+    $relErr = $_
+    Write-Host ('[release] failed, restoring manifest: ' + $relErr.Exception.Message)
+    try {
+        $rb = ssh -i $Key $Srv ('cp -a ' + $manifestBak + ' /opt/gta6/files/manifest.json && echo manifest-restored') 2>&1 | Out-String
+        Write-Host ('     ' + $rb.Trim())
+    } catch { Write-Host ('     manifest restore failed, manual fix needed: ' + $_.Exception.Message) }
+    throw
+}

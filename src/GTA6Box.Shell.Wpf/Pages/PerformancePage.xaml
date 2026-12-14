@@ -185,9 +185,12 @@
     <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="VtDraft" Text="草稿为空" Style="{StaticResource T.Sub}" />
-                    <TextBlock Text="改写不写入也会保留在草稿里，下次打开仍在" Style="{StaticResource T.Dim}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock Text="改写不写入也会保留在草稿里，切换页面不丢" Style="{StaticResource T.Dim}" Margin="12,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="BtnRollback" Height="28" Padding="12,0" Style="{StaticResource Btn.Ghost}" Margin="0,0,10,0"
+                            AutomationProperties.Name="回滚上次" AutomationProperties.AutomationId="btn-rollback" Click="OnRollback">
+                        <TextBlock Text="回滚上次" Style="{StaticResource T.Dim}" VerticalAlignment="Center" /></Button>
                     <Button x:Name="BtnReset" Height="28" Padding="12,0" Style="{StaticResource Btn.Ghost}" Margin="0,0,10,0"
                             AutomationProperties.Name="恢复默认" AutomationProperties.AutomationId="btn-reset" Click="OnReset">
                         <TextBlock Text="恢复默认" Style="{StaticResource T.Dim}" VerticalAlignment="Center" /></Button>
