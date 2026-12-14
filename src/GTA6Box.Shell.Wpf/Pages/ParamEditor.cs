@@ -142,11 +142,57 @@ public sealed class ParamEditor
         return Path.Combine(game, "settings.ini");
     }
 
+    /// <summary>写入前快照的真实目录：与 settings.ini 同级的 snapshots（沙箱模式下同规则）。</summary>
+    public static string SnapshotDir(string root) => Path.Combine(Path.GetDirectoryName(RealIniPath(root))!, "snapshots");
+
+    /// <summary>最新一份可回滚快照；没有返回 null。按时间戳文件名倒序，与 SnapshotBeforeWrite 的命名一致。</summary>
+    public static string? LatestSnapshot(string root)
+    {
+        try
+        {
+            var dir = SnapshotDir(root);
+            if (!Directory.Exists(dir)) return null;
+            // 只认 ParamEditor.SnapshotBeforeWrite 生成的 settings-yyyyMMdd-HHmmss-fff.ini；
+            // 同目录还有 IniCleanup 的 settings-before-normalize-*.ini，不能让归一份排到写入快照前面。
+            var nameRe = new Regex(@"^settings-\d{8}-\d{6}-\d{3}\.ini$", RegexOptions.IgnoreCase);
+            return Directory.GetFiles(dir, "settings-*.ini")
+                .Where(f => nameRe.IsMatch(Path.GetFileName(f)))
+                .OrderByDescending(f => Path.GetFileName(f), StringComparer.Ordinal)
+                .FirstOrDefault();
+        }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// 「回滚上次」唯一实现：取 ParamEditor 实际写入的快照目录里最新一份，覆盖回真实 settings.ini。
+    /// Error：none = 没有快照；其它为异常类型名。不依赖 payload 的 prev 指针。
+    /// </summary>
+    public static (bool Ok, string Source, string Error) RestoreLastSnapshot(string root)
+    {
+        try
+        {
+            var snap = LatestSnapshot(root);
+            if (snap is null) return (false, "", "none");
+            var target = RealIniPath(root);
+            var dir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.Copy(snap, target, true);
+            return (true, snap, "");
+        }
+        catch (Exception ex) { return (false, "", ex.GetType().Name); }
+    }
+
     public ParamEditor(string root)
     {
         _root = root;
         _ini = Sandbox ? Path.Combine(root, "data", "settings.ini") : RealIni();
-        var eff = EffectiveValues.Read(root);
+        ReloadFromDisk();
+    }
+
+    /// <summary>从磁盘重新读取生效值，并把草稿重置为磁盘值（回滚/外部写入后回读用）。</summary>
+    public void ReloadFromDisk()
+    {
+        var eff = EffectiveValues.Read(_root);
         foreach (var d in Defs)
         {
             var cur = eff.Get(d.Key) ?? d.Current;   // 文件里没有这个键才退代码默认

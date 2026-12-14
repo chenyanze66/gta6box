@@ -93,6 +93,18 @@ public static class ShellUpdater
         try { File.Delete(PendingPath(root)); } catch { }
     }
 
+    /// <summary>作废 pending 标记（撤灰度/期望为空/目标变了时用），有真正删除才留痕。</summary>
+    public static void InvalidatePending(string root, string reason)
+    {
+        try
+        {
+            if (!File.Exists(PendingPath(root))) return;
+            ClearPending(root);
+            Log(root, "shell_pending_cleared reason=" + reason);
+        }
+        catch { }
+    }
+
     /// <summary>命中规则：服务端分桶命中 **AND** 本地开关开。两条件缺一不更新。</summary>
     public static bool ShouldUpdate(bool serverHit, bool localSwitchOn) => serverHit && localSwitchOn;
 
@@ -169,23 +181,42 @@ public static class ShellUpdater
     public static bool TryFromLatest(string root, bool serverHit, bool localSwitchOn,
         string? shellUrl, string? expectedSha, string version = "")
     {
-        if (!ShouldUpdate(serverHit, localSwitchOn)) return false;
-        if (string.IsNullOrWhiteSpace(shellUrl) || string.IsNullOrWhiteSpace(expectedSha))
+        // 本次不再命中灰度（被撤销/未命中）、本地开关关闭、或服务端没有给期望 SHA：
+        // 旧 pending 已经不能代表最新目标，必须先作废，避免退出时把旧壳装上去。
+        if (!serverHit) { InvalidatePending(root, "not_hit"); return false; }
+        if (!localSwitchOn) { InvalidatePending(root, "local_switch_off"); return false; }
+        if (string.IsNullOrWhiteSpace(expectedSha))
+        {
+            InvalidatePending(root, "expected_empty");
+            ClientLogOnce(root, "shell_update_skipped=no_url_or_sha");
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(shellUrl))
         {
             ClientLogOnce(root, "shell_update_skipped=no_url_or_sha");
             return false;
         }
 
-        // 已经有 pending 且文件还在、sha 对得上 → **别再下一遍**。
+        // 已经有 pending 且文件还在、自身 sha 对得上，并且与**本次最新期望**的版本/SHA 一致
+        // → **别再下一遍**；否则作废旧标记并重下，不能把旧版本留到退出时安装。
         // 自动检查是每 5 分钟一次，下载 148MB 要 6–12 分钟，不拦就会反复下一整包、把用户带宽打满。
         try
         {
             var existing = ReadPending(root);
-            if (existing is not null && File.Exists(existing.Path) &&
-                string.Equals(Sha256Of(existing.Path), existing.Sha256, StringComparison.OrdinalIgnoreCase))
+            if (existing is not null)
             {
-                Log(root, "shell_stage_skip=pending_exists ver=" + existing.Version);
-                return true;
+                bool sameTarget = string.Equals(existing.Sha256, expectedSha, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(existing.Version ?? "", version ?? "", StringComparison.OrdinalIgnoreCase);
+                bool fileOk = sameTarget && File.Exists(existing.Path) &&
+                    string.Equals(Sha256Of(existing.Path), existing.Sha256, StringComparison.OrdinalIgnoreCase);
+                if (fileOk)
+                {
+                    Log(root, "shell_stage_skip=pending_exists ver=" + existing.Version);
+                    return true;
+                }
+                Log(root, "shell_pending_cleared reason=" + (sameTarget ? "pending_file_invalid" : "target_mismatch")
+                    + " old_ver=" + existing.Version + " new_ver=" + version);
+                ClearPending(root);
             }
         }
         catch { }

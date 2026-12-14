@@ -15,10 +15,15 @@ function RemoteLines([string]$cmd) {
     @(ssh -i $Key $Srv $cmd) | ForEach-Object { $_.ToString().Trim() } | Where-Object { $_ -ne '' }
 }
 
-$o = Invoke-WebRequest ($Domain.TrimEnd('/') + '/api/versions') -UseBasicParsing
+$tok = (ssh -i $Key $Srv 'grep GTA6_ADMIN_TOKEN /opt/gta6/.env | cut -d= -f2').Trim()
+if (-not $tok) { throw 'no admin token' }
+$o = Invoke-WebRequest ($Domain.TrimEnd('/') + '/api/versions') -Headers @{'X-Admin-Token'=$tok} -UseBasicParsing
 $j = [Text.Encoding]::UTF8.GetString($o.RawContentStream.ToArray()) | ConvertFrom-Json
 $latest = $j.latest
-$keep = @($latest, $Baseline) | Where-Object { $_ } | Select-Object -Unique
+# A19: server keeps latest + two previous dated versions + baseline; mirror that here
+$dated = @($j.items | ForEach-Object { $_.version } | Where-Object { $_ -match '^\d{4}\.\d{2}\.\d{2}\.\d{4}$' } | Sort-Object -Descending)
+$recent = @($dated | Where-Object { $_ -ne $latest } | Select-Object -First 2)
+$keep = @(@($latest, $Baseline) + $recent) | Where-Object { $_ } | Select-Object -Unique
 '最新: ' + $latest + '   初版: ' + $Baseline
 '保留: ' + ($keep -join ', ')
 if ($DryRun) { '（dry-run：只列出，不动文件）' }

@@ -1530,6 +1530,9 @@ public static class SelfTest
                         && !imp2x.Contains("85–90");
             log.Add($"[PARAM] 帧生成影响列随值变化 -> 2×「{Cut(imp2x)}」3×「{Cut(imp3x)}」关闭「{Cut(impOff)}」 {(fgOk ? "PASS" : "FAIL")}");
             if (!fgOk) fails++;
+            // 页面实例现在是缓存复用的：把测试改过的草稿放回磁盘真值，避免污染 SameSourceGate 等后续断言
+            page.ResetDraftForTest();
+            Pump(win);
         }
         else
         {

@@ -40,6 +40,8 @@ public partial class MainWindow : Window
         new("\uE895", "更新", "更新", "版本下发、排队与断点续传");
 
     private readonly List<Button> _navButtons = new();
+    /// <summary>按 rail index 缓存页面实例：切页不销毁页面，性能页草稿等内存状态不会丢。</summary>
+    private readonly Dictionary<int, UserControl> _pages = new();
     private readonly string _root;
     private int _current = 0;
 
@@ -800,8 +802,17 @@ public partial class MainWindow : Window
         BuildTabStrip(index);
         PageTitle.Text = item.Title;
         PageSub.Text = item.Sub;
-        var page = Pages.PageFactory.Create(index, _root);
-        HookNav(page);
+        if (!_pages.TryGetValue(index, out var page))
+        {
+            page = Pages.PageFactory.Create(index, _root);
+            _pages[index] = page;
+            HookNav(page);
+        }
+        else
+        {
+            // 复用旧实例，但数据按最新快照重新 Apply；草稿/编辑状态留在页面自己的 ParamEditor 里。
+            Pages.PageFactory.Refresh(index, page, _root);
+        }
         PageHost.Content = page;
     }
 

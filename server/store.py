@@ -168,6 +168,13 @@ def init() -> None:
 
 # ---------------- 客户端接口（沿用） ----------------
 
+def _entitlement_disabled(c: sqlite3.Connection, device_id: str) -> bool:
+    """与 entitlement(device_id)["state"] == "disabled" 同口径：
+    绑定过激活码且全部被停用；没有码记录的历史豁免（legacy）设备不算停用。"""
+    rows = c.execute("SELECT disabled FROM codes WHERE device_id=?", (device_id,)).fetchall()
+    return bool(rows) and not any(not r["disabled"] for r in rows)
+
+
 def register(fingerprint: str, client_ver: str | None, payload_ver: str | None,
              platform: str | None, gpu: str | None, host: str | None,
              code: str | None = None, cpu: str | None = None, ram_mb: int | None = None) -> dict[str, Any]:
@@ -193,6 +200,9 @@ def register(fingerprint: str, client_ver: str | None, payload_ver: str | None,
                 c.execute("ROLLBACK")
                 raise PermissionError("激活码已被其他机器使用")
         if row:
+            if _entitlement_disabled(c, row["id"]):
+                c.execute("ROLLBACK")
+                raise PermissionError("激活码已停用")
             c.execute("UPDATE devices SET last_seen=?, client_ver=COALESCE(?,client_ver), "
                       "payload_ver=COALESCE(?,payload_ver), platform=COALESCE(?,platform), "
                       "gpu=COALESCE(?,gpu), host=COALESCE(?,host), "
@@ -599,8 +609,18 @@ def code_unbind(code: str) -> bool:
 
 
 def code_disable(code: str, disabled: bool) -> bool:
+    code = code.strip().upper()
     with db() as c:
-        cur = c.execute("UPDATE codes SET disabled=? WHERE code=?", (1 if disabled else 0, code.strip().upper()))
+        c.execute("BEGIN IMMEDIATE")
+        cr = c.execute("SELECT device_id FROM codes WHERE code=?", (code,)).fetchone()
+        cur = c.execute("UPDATE codes SET disabled=? WHERE code=?", (1 if disabled else 0, code))
+        dev = cr["device_id"] if cr else None
+        if disabled and dev and _entitlement_disabled(c, dev):
+            # 最后一枚可用码被停用：立刻收回该设备的下载名额与排队
+            c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, last_progress=NULL, "
+                      "acquired_at=NULL, bytes_done=0, bytes_total=0 WHERE id=1 AND owner=?", (dev,))
+            c.execute("UPDATE devices SET queued_at=NULL WHERE id=?", (dev,))
+        c.execute("COMMIT")
         return cur.rowcount > 0
 
 
@@ -944,14 +964,15 @@ def heartbeat(device_id: str, running: bool, client_ver: str | None = None,
             c.execute("UPDATE devices SET payload_ver=? WHERE id=?", (payload_ver, device_id))
         if shell:
             c.execute("UPDATE devices SET shell=? WHERE id=?", (shell, device_id))
-        if not running:
-            # 客户端退出/崩溃上报：立刻把名额让出来，别让下一台等 10 分钟
+        disabled = _entitlement_disabled(c, device_id)
+        if not running or disabled:
+            # 客户端退出/崩溃或授权已停用：立刻把名额让出来，别让下一台等 10 分钟
             c.execute("UPDATE slot SET owner=NULL, lease=NULL, expires_at=NULL, last_progress=NULL, "
                       "acquired_at=NULL, bytes_done=0, bytes_total=0 WHERE id=1 AND owner=?", (device_id,))
             c.execute("UPDATE devices SET queued_at=NULL WHERE id=?", (device_id,))
         row = c.execute("SELECT payload_ver FROM devices WHERE id=?", (device_id,)).fetchone()
         ver = (row["payload_ver"] if row else None) or ""
-        need = bool(latest) and ver != latest
+        need = bool(latest) and ver != latest and not disabled
         if need and running:
             c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?", (now, device_id))
         else:

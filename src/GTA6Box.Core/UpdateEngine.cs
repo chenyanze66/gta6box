@@ -171,7 +171,15 @@ public sealed class UpdateEngine
                 var rel = Manifest.SafeRelative(item.File.RelativePath);
                 var from = Path.Combine(currentDir, rel);
                 var to = Path.Combine(plan.TargetDir, rel);
-                if (File.Exists(to)) continue;
+                if (File.Exists(to))
+                {
+                    var matches = new FileInfo(to).Length == item.File.Size
+                                  && string.Equals(await FileHasher.Sha256Async(to, ct).ConfigureAwait(false),
+                                      item.File.Sha256, StringComparison.OrdinalIgnoreCase);
+                    if (matches) continue;
+                    // 目标位置已有同名坏/旧文件：删掉后重新链接或复制
+                    TryDelete(to);
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
                 if (!TryHardLink(from, to)) File.Copy(from, to, overwrite: true);
             }
@@ -261,14 +269,23 @@ public sealed class UpdateEngine
 
         progress?.Report(new ApplyProgress("verify", "校验解压结果", 0, 1, 0, 1));
         // 整包模式不再逐文件校验：manifest 的文件清单只对应 NVIDIA 包，AMD 包必然对不上。
-        // 压缩包自身的 sha256 上面已校验，解压结果不再比对。
-        progress?.Report(new ApplyProgress("verify", "解压完成（跳过逐文件校验）", 1, 1, 1, 1));
-        var ok = true;
-        if (!ok)
+        // 压缩包自身的 sha256 上面已校验，解压后只检查关键文件存在且非空。
+        var keyFiles = new[] { "play.ps1", Path.Combine("bin", "larp.exe"), "runtime.json", "quality-preset.ps1" };
+        var missing = new List<string>();
+        foreach (var keyRel in keyFiles)
+        {
+            var keyPath = Path.Combine(tmpDir, keyRel);
+            // quality-preset.ps1 兼容旧包：不存在不强制，存在则必须非空。
+            if (keyRel == "quality-preset.ps1" && !File.Exists(keyPath)) continue;
+            if (!File.Exists(keyPath)) { missing.Add(keyRel + "(缺失)"); continue; }
+            if (new FileInfo(keyPath).Length == 0) missing.Add(keyRel + "(为空)");
+        }
+        if (missing.Count > 0)
         {
             TryDeleteDir(tmpDir);
-            return new ApplyResult(false, "解压后校验失败", fetched, 0, current, manifest.Latest);
+            return ApplyResult.Fail("解压后缺少关键文件: " + string.Join(", ", missing), current, manifest.Latest);
         }
+        progress?.Report(new ApplyProgress("verify", "解压完成，关键文件齐全", 1, 1, 1, 1));
 
         // 先备份旧目录再切换；切换失败把旧目录移回去，避免 force 重装失败后连当前版本都没了
         var backupDir = targetDir + ".bak";
@@ -294,6 +311,8 @@ public sealed class UpdateEngine
         TryDelete(zip);
 
         File.WriteAllText(Path.Combine(targetDir, ".manifest.json"), manifest.ToJson());
+        // 标记整包安装：清单 files 与实际解压树可能不一致，回滚时跳过逐文件校验
+        File.WriteAllText(Path.Combine(targetDir, ".archive"), DateTimeOffset.Now.ToString("O"));
         File.WriteAllText(Path.Combine(targetDir, ".pending"), DateTimeOffset.Now.ToString("O"));
 
         var previous = current;
@@ -426,7 +445,10 @@ public sealed class UpdateEngine
         if (!Directory.Exists(prevDir)) return ApplyResult.Fail("上一版本目录不存在: " + prevDir, current, previous);
 
         var manifestFile = Path.Combine(prevDir, ".manifest.json");
-        if (File.Exists(manifestFile))
+        // 整包安装的版本带 .archive 标记，其 manifest.files 不适用于实际解压树，跳过逐文件校验；
+        // 旧安装没有标记，维持原来的逐文件校验。current/prev 指针与目录检查仍在上面执行。
+        var isArchive = File.Exists(Path.Combine(prevDir, ".archive"));
+        if (!isArchive && File.Exists(manifestFile))
         {
             Manifest saved;
             try { saved = Manifest.Parse(await File.ReadAllTextAsync(manifestFile, ct).ConfigureAwait(false)); }

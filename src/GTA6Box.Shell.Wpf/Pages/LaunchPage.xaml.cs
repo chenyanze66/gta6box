@@ -110,11 +110,11 @@ public partial class LaunchPage : UserControl
         // 进来就自检：先给「检测中」，跑完再回填。
         // 必须在 Loaded 跑——Root 由对象初始化器在构造之后才赋值，构造期读不到安装根。
         ShowChecking();
-        bool started = false;
         Loaded += (_, _) =>
         {
-            if (started || AutoCheckDone) return;
-            started = true;
+            // 页面实例会被外壳缓存复用：每次重新进入都重跑体检，保持与旧版「每次新建页面」同口径，
+            // 否则离开期间诊断页重扫出来的新结果和时间戳不会回到启动台。
+            if (_running) return;
             // 取证模式同步跑完再交给截图/断言；正常跑放后台，窗口先出来
             RunCheck(sync: Deterministic);
         };
@@ -607,23 +607,10 @@ public partial class LaunchPage : UserControl
     public void OnRollbackFromSecondary(object sender, RoutedEventArgs e)
     {
         var owner = Window.GetWindow(this);
-        var paths = new GTA6Box.Core.AppPaths(Root);
-        var prev = paths.ReadPrev();
-        if (string.IsNullOrWhiteSpace(prev))
-        {
-            ShellDialog.Show(owner, "回滚上次",
-                new (string, string)[] { ("可回滚版本", "没有") },
-                "还没有上一版记录：工具第一次成功写入后才会有可回滚的快照。",
-                new (string, Action?, bool)[] { ("我知道了", null, false) });
-            return;
-        }
-
-        // 会话级快照：每次写入前把 settings.ini 备一份到 data\snapshots
-        var snapDir = System.IO.Path.Combine(Root, "data", "snapshots");
-        var snap = System.IO.Directory.Exists(snapDir)
-            ? System.IO.Directory.GetFiles(snapDir, "settings-*.ini").OrderByDescending(f => f).FirstOrDefault()
-            : null;
-        if (snap is null)
+        // 快照目录以 ParamEditor 实际写入的位置为准（真实 settings.ini 同级的 snapshots），
+        // 不再查 <Root>\data\snapshots，也不依赖 payload prev 指针。
+        var (ok, snap, error) = ParamEditor.RestoreLastSnapshot(Root);
+        if (!ok && error == "none")
         {
             ShellDialog.Show(owner, "回滚上次",
                 new (string, string)[] { ("快照", "还没有") },
@@ -631,22 +618,17 @@ public partial class LaunchPage : UserControl
                 new (string, Action?, bool)[] { ("我知道了", null, false) });
             return;
         }
-
-        try
-        {
-            var target = ParamEditor.RealIniPath(Root);
-            System.IO.File.Copy(snap, target, true);
-            RunCheck(sync: true);   // 回滚后立刻重新体检，界面刷新
-            ShellDialog.Show(owner, "已回滚",
-                new (string, string)[] { ("来源", System.IO.Path.GetFileName(snap)), ("写回", "settings.ini") },
-                "已用上一份快照覆盖当前配置，并重新体检。",
-                new (string, Action?, bool)[] { ("我知道了", null, false) });
-            ShellStatus.Note("回滚上次：已恢复快照 " + System.IO.Path.GetFileName(snap));
-        }
-        catch
+        if (!ok)
         {
             HealthActions.Blocked(owner, "回滚上次", "写回配置失败", "可能配置文件被占用，关掉游戏再试一次。");
+            return;
         }
+        RunCheck(sync: true);   // 回滚后立刻重新体检，界面刷新
+        ShellDialog.Show(owner, "已回滚",
+            new (string, string)[] { ("来源", System.IO.Path.GetFileName(snap)), ("写回", "settings.ini") },
+            "已用上一份快照覆盖当前配置，并重新体检。",
+            new (string, Action?, bool)[] { ("我知道了", null, false) });
+        ShellStatus.Note("回滚上次：已恢复快照 " + System.IO.Path.GetFileName(snap));
     }
     /// <summary>重扫目录：就地重跑六项体检并刷新，不跳页。</summary>
     private void OnRescan(object sender, RoutedEventArgs e)
