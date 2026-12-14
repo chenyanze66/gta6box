@@ -28,14 +28,16 @@ internal static class ShellHeartbeatAssert
             ShellHeartbeat.SenderForTest = recorder;
             lock (sent) sent.Clear();
             ShellHeartbeat.Start("");
-            WaitFor(() => { lock (sent) return sent.Count >= 1; }, 3000);
+            bool fired = WaitFor(() => { lock (sent) return sent.Count >= 1; }, 3000);
+            if (!fired) log.Add("[NET] FAIL 等待启动心跳发出超时（3000ms）");
             bool started;
             int firstCount;
             lock (sent) { firstCount = sent.Count; started = sent.Count >= 1 && sent[0]; }
             int interval = ShellHeartbeat.TimerIntervalForTest;
-            log.Add($"[NET] ① 启动即报 running=true -> 次数={firstCount} 间隔={interval}ms"
-                + $" {(started && interval == ShellHeartbeat.IntervalMs ? "PASS" : "FAIL")}");
-            if (!(started && interval == ShellHeartbeat.IntervalMs)) fails++;
+            bool firstOk = fired && started && interval == ShellHeartbeat.IntervalMs;
+            log.Add($"[NET] ① 启动即报 running=true -> 等待完成={fired} 次数={firstCount} 间隔={interval}ms"
+                + $" {(firstOk ? "PASS" : "FAIL")}");
+            if (!firstOk) fails++;
 
             // ③ 退出补报 running=false
             lock (sent) sent.Clear();
@@ -76,12 +78,12 @@ internal static class ShellHeartbeatAssert
         return fails;
     }
 
-    private static void WaitFor(Func<bool> cond, int ms)
+    private static bool WaitFor(Func<bool> cond, int ms)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < ms)
         {
-            if (cond()) return;
+            if (cond()) return true;
             try
             {
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
@@ -90,5 +92,6 @@ internal static class ShellHeartbeatAssert
             catch { }
             System.Threading.Thread.Sleep(20);
         }
+        return cond();
     }
 }

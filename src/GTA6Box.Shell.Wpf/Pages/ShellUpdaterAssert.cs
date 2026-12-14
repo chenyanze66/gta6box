@@ -72,7 +72,8 @@ internal static class ShellUpdaterAssert
         if (!r4) fails++;
 
         // ⑤ 全机壳进程判据函数存在性（替换完成后必须恰好 1 个；这里只验"数得出来"）
-        log.Add($"[UPD] 替换后壳进程计数判据 -> 由端到端走查执行（需机器空着，PM 未放行）");
+        SelfTest.Skipped++;
+        log.Add($"[UPD] ⑤ 替换后壳进程计数判据 -> SKIP 由端到端走查执行（需机器空着，PM 未放行；计入 skipped）");
 
         try { Directory.Delete(sandbox, true); } catch { }
         return fails;

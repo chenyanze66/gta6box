@@ -40,8 +40,9 @@ internal static class ShellUpdaterWiringAssert
         var exe = Path.Combine(AppContext.BaseDirectory, "gta6box-shell-wpf.devtest.exe");
         if (!File.Exists(exe))
         {
-            log.Add($"[UPD] 接线（真实入口）-> 找不到 {exe}，本条未执行");
-            return 0;
+            log.Add($"[UPD] 接线（真实入口）-> 找不到 {exe}（缺 devtest 壳，本条 FAIL）");
+            try { Directory.Delete(root, true); } catch { }
+            return 1;
         }
 
         // ① 真入口：起壳 → 启动路径落 pending → 退出
