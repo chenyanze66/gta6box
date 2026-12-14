@@ -24,8 +24,8 @@ internal static class CrashGuardAssert
         var exe = Path.Combine(AppContext.BaseDirectory, "gta6box-shell-wpf.devtest.exe");
         if (!File.Exists(exe))
         {
-            log.Add($"[UI] 崩溃兜底 -> 找不到 {exe}，本条未执行");
-            return 0;
+            log.Add($"[UI] 崩溃兜底 -> 找不到 {exe}（缺 devtest 壳，本条 FAIL）");
+            return 1;
         }
 
         var rep = Path.Combine(Path.GetTempPath(), "gta6box-crashprobe-" + DateTime.Now.ToString("HHmmss") + ".txt");

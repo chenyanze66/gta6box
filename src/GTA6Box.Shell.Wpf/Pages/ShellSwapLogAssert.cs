@@ -46,6 +46,19 @@ internal static class ShellSwapLogAssert
             File.WriteAllText(ShellUpdater.PendingPath(root),
                 JsonSerializer.Serialize(new ShellUpdater.Pending(newShell, sha, "test", DateTime.Now.ToString("s"))));
 
+            // 真换壳的 bat 会 taskkill 壳进程：有用户壳在跑时，连生成 bat 的 LaunchSwapper 调用也不做。
+            // 否则 taskkill 会在后面的 RunRealSwap 检查之前先杀掉用户进程，违背"不为验日志杀进程"。
+            int aliveAtStart = ActiveShellCount();
+            if (aliveAtStart > 0)
+            {
+                SelfTest.Skipped++;
+                log.Add($"[SWAPLOG] ①-③ SKIP 全机有 {aliveAtStart} 个壳进程在跑，不执行真换壳（不杀用户进程、不合成日志；计入 skipped）");
+                fails += CleanupGate(log);
+                try { File.Delete(newShell); } catch { }
+                try { Directory.Delete(root, true); } catch { }
+                return fails;
+            }
+
             bool generated = ShellUpdater.LaunchSwapper(root, target, launchShell: false);
             var batText = ShellUpdater.SwapBatText();
             bool noSetVar = batText.Length > 0 && !batText.Contains("set LOG", StringComparison.OrdinalIgnoreCase);
@@ -60,8 +73,18 @@ internal static class ShellSwapLogAssert
                 + $" 自建父目录={selfMkdir} 含备份步={hasBackupCopy} launchShell:false 不含 start={noStart} {(genOk ? "PASS" : "FAIL")}");
             if (!genOk) fails++;
 
-            fails += RunRealSwap(root, target, newShell, sha, log);
-            fails += LogSurvivesRestart(log);
+            bool realSwapOk;
+            bool swapSkipped;
+            fails += RunRealSwap(root, target, newShell, sha, log, out realSwapOk, out swapSkipped);
+            if (swapSkipped || !realSwapOk)
+            {
+                SelfTest.Skipped++;
+                log.Add($"[SWAPLOG] ③ 再启动两次壳 -> SKIP ② 未得到真实换壳的 RESULT OK 日志（已跳过={swapSkipped} 真实换壳成功={realSwapOk}；不合成、不判 PASS；计入 skipped）");
+            }
+            else
+            {
+                fails += LogSurvivesRestart(log);
+            }
             fails += CleanupGate(log);
 
             try { File.Delete(newShell); } catch { }
@@ -75,15 +98,19 @@ internal static class ShellSwapLogAssert
         return fails;
     }
 
-    private static int RunRealSwap(string root, string target, string newShell, string sha, List<string> log)
+    private static int RunRealSwap(string root, string target, string newShell, string sha, List<string> log,
+        out bool realSwapOk, out bool skipped)
     {
         int fails = 0;
+        realSwapOk = false;
+        skipped = false;
         // bat 里会 taskkill GTA6Box.exe：真机上有人开着客户端时不许为了验日志去杀它
-        var alive = new[] { "GTA6Box", "gta6box-shell", "gta6box-shell-wpf" }
-            .SelectMany(n => Process.GetProcessesByName(n)).Count();
+        int alive = ActiveShellCount();
         if (alive > 0)
         {
-            log.Add($"[SWAPLOG] ② 真跑替换 -> 全机有 {alive} 个壳进程在跑，本条跳过（不为验日志杀用户进程）");
+            skipped = true;
+            SelfTest.Skipped++;
+            log.Add($"[SWAPLOG] ② 真跑替换 -> SKIP 全机有 {alive} 个壳进程在跑，本条跳过（不为验日志杀用户进程；计入 skipped）");
             return 0;
         }
 
@@ -125,6 +152,7 @@ internal static class ShellSwapLogAssert
         log.Add($"[SWAPLOG] ② 真跑一次替换 -> 日志存在={logExists} 末行「{last}」三步齐全={steps}"
             + $" 主程序已换={swapped} 备份=替换前字节={backupOk} {(ok ? "PASS" : "FAIL")}");
         if (!ok) fails++;
+        realSwapOk = ok;
         return fails;
     }
 
@@ -135,20 +163,15 @@ internal static class ShellSwapLogAssert
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
         Directory.CreateDirectory(Path.Combine(root, "data"));
 
-        // ② 可能因为"用户正开着客户端"被跳过（不为验日志杀用户进程），那就自己造一份等价的换壳日志——
-        // 这里验的是"清理会不会把日志擦掉"，与日志是谁写的关系不大。
-        bool realLog = false;
-        if (File.Exists(ShellUpdater.SwapLogFileForTest))
+        // 只验收真实换壳留下的 RESULT OK 日志；没有就 FAIL，绝不合成一份等价日志冒充真换壳。
+        var realLines = File.Exists(ShellUpdater.SwapLogFileForTest)
+            ? File.ReadAllLines(ShellUpdater.SwapLogFileForTest) : Array.Empty<string>();
+        var realLast = realLines.LastOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "";
+        if (realLast != "RESULT OK")
         {
-            var ln = File.ReadAllLines(ShellUpdater.SwapLogFileForTest).LastOrDefault(l => l.Trim().Length > 0)?.Trim();
-            realLog = ln == "RESULT OK";
-        }
-        if (!realLog)
-        {
-            ShellUpdater.ResetSwapLogForTest();
-            Directory.CreateDirectory(Path.GetDirectoryName(ShellUpdater.SwapLogFileForTest)!);
-            File.WriteAllText(ShellUpdater.SwapLogFileForTest,
-                "STEP start" + Environment.NewLine + "RESULT OK" + Environment.NewLine);
+            log.Add($"[SWAPLOG] ③ 再启动两次壳 -> FAIL 没有真实换壳的 RESULT OK 日志（末行「{realLast}」；不合成、不判 PASS）");
+            try { Directory.Delete(root, true); } catch { }
+            return 1;
         }
 
         ShellUpdater.CleanupOnStart(root);
@@ -159,11 +182,15 @@ internal static class ShellSwapLogAssert
         var last = lines.LastOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "";
         bool handledOnce = ShellUpdater.LogTailForTest(root).Count(l => l.Contains("swap_log_handled")) == 1;
         bool ok = exists && last == "RESULT OK" && handledOnce;
-        log.Add($"[SWAPLOG] ③ 再启动两次壳 -> 来源={(realLog ? "真实换壳日志" : "等价日志")}"
+        log.Add($"[SWAPLOG] ③ 再启动两次壳 -> 来源=真实换壳日志"
             + $" 日志仍在={exists} 末行「{last}」只上报一次={handledOnce} {(ok ? "PASS" : "FAIL")}");
         try { Directory.Delete(root, true); } catch { }
         return ok ? 0 : 1;
     }
+
+    private static int ActiveShellCount() =>
+        new[] { "GTA6Box", "gta6box-shell", "gta6box-shell-wpf" }
+            .SelectMany(n => Process.GetProcessesByName(n)).Count();
 
     private static int CleanupGate(List<string> log)
     {

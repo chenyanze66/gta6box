@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -34,7 +34,8 @@ internal static class GpuPciAssert
         // ② 名字与 PCI 矛盾时必须能识别出来（本机就是这种状态）
         if (pci is null)
         {
-            log.Add("[GPU] ② 本机读不到 PCI 身份，本条跳过（不判 PASS）trace=" + GTA6Box.Client.Core.GpuPci.DebugTrace);
+            SelfTest.Skipped++;
+            log.Add("[GPU] ② SKIP 本机读不到 PCI 身份，本条跳过（不判 PASS；计入 skipped）trace=" + GTA6Box.Client.Core.GpuPci.DebugTrace);
         }
         else
         {
@@ -57,12 +58,20 @@ internal static class GpuPciAssert
         {
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
             Directory.CreateDirectory(Path.Combine(root, "data"));
-            var info = GTA6Box.Client.Core.HardwareDetect.Detect(root);
-            var pciVendor = pci?.Vendor ?? "";
-            bool same = pciVendor.Length == 0 || string.Equals(info.Vendor, pciVendor, StringComparison.OrdinalIgnoreCase);
-            log.Add($"[GPU] ③ 真机交叉：客户端厂商={info.Vendor} / PCI={pciVendor} 一致={same} arch={info.Arch}"
-                + $" {(same ? "PASS" : "FAIL")}");
-            if (!same) fails++;
+            if (pci is null)
+            {
+                SelfTest.Skipped++;
+                log.Add("[GPU] ③ SKIP 本机读不到 PCI 身份，真机厂商交叉校验未执行（不判 PASS；计入 skipped）");
+            }
+            else
+            {
+                var info = GTA6Box.Client.Core.HardwareDetect.Detect(root);
+                var pciVendor = pci.Vendor ?? "";
+                bool same = string.Equals(info.Vendor, pciVendor, StringComparison.OrdinalIgnoreCase);
+                log.Add($"[GPU] ③ 真机交叉：客户端厂商={info.Vendor} / PCI={pciVendor} 一致={same} arch={info.Arch}"
+                    + $" {(same ? "PASS" : "FAIL")}");
+                if (!same) fails++;
+            }
         }
         finally
         {

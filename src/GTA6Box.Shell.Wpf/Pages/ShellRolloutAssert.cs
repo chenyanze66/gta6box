@@ -36,7 +36,8 @@ internal static class ShellRolloutAssert
         int fails = 0;
         if (System.Windows.Application.Current is not App app)
         {
-            log.Add("[SWAP] ⑭ 取不到 App 实例，本条未执行");
+            SelfTest.Skipped++;
+            log.Add("[SWAP] ⑭ SKIP 取不到 App 实例，本条未执行（计入 skipped）");
             return 0;
         }
         int before = App.TrayInvoked.Count(x => x == "退出");
@@ -174,11 +175,16 @@ internal static class ShellRolloutAssert
             // LatestProbe 保持 null → 走真实 /api/latest（指向 mock）；UpdateRunner 给假实现，不联网做真更新
             page.UpdateRunner = (ct, prog) => Task.FromResult(new ClientRunView(false, true, null, "", 0, null, null, 0));
             page.BeginUpdate();
-            WaitFor(() => !page.Busy, 20000);
+            bool firstDone = WaitFor(() => !page.Busy, 20000);
+            if (!firstDone)
+            {
+                fails++;
+                log.Add("[ROLLOUT] FAIL ⑪ UpdatePage 等待 Busy 结束超时（20000ms）");
+            }
 
             var pending = ShellUpdater.ReadPending(root);
-            bool staged = pending is not null && pending.Sha256 == sha;
-            log.Add($"[ROLLOUT] ⑪UpdatePage 真实入口落 pending={staged}（sha 匹配={pending?.Sha256 == sha}） {(staged ? "PASS" : "FAIL")}");
+            bool staged = firstDone && pending is not null && pending.Sha256 == sha;
+            log.Add($"[ROLLOUT] ⑪UpdatePage 真实入口落 pending={staged}（等待完成={firstDone} sha 匹配={pending?.Sha256 == sha}） {(staged ? "PASS" : "FAIL")}");
             if (!staged) fails++;
 
             var tail = ShellUpdater.LogTailForTest(root);
@@ -192,9 +198,14 @@ internal static class ShellRolloutAssert
             var page2 = new UpdatePage { Root = root };
             page2.UpdateRunner = (ct, prog) => Task.FromResult(new ClientRunView(false, true, null, "", 0, null, null, 0));
             page2.BeginUpdate();
-            WaitFor(() => !page2.Busy, 20000);
-            bool blocked = ShellUpdater.ReadPending(root) is null;
-            log.Add($"[ROLLOUT] ⑬percent=0 经同一入口不放行 -> pending 不存在={blocked} {(blocked ? "PASS" : "FAIL")}");
+            bool secondDone = WaitFor(() => !page2.Busy, 20000);
+            if (!secondDone)
+            {
+                fails++;
+                log.Add("[ROLLOUT] FAIL ⑬ UpdatePage 等待 Busy 结束超时（20000ms）");
+            }
+            bool blocked = secondDone && ShellUpdater.ReadPending(root) is null;
+            log.Add($"[ROLLOUT] ⑬percent=0 经同一入口不放行 -> pending 不存在={blocked} 等待完成={secondDone} {(blocked ? "PASS" : "FAIL")}");
             if (!blocked) fails++;
         }
         catch (Exception ex)
@@ -261,15 +272,16 @@ internal static class ShellRolloutAssert
         public void Dispose() { try { _l.Stop(); _l.Close(); } catch { } }
     }
 
-    private static void WaitFor(Func<bool> cond, int ms)
+    private static bool WaitFor(Func<bool> cond, int ms)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < ms)
         {
-            if (cond()) return;
+            if (cond()) return true;
             System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
                 () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             System.Threading.Thread.Sleep(20);
         }
+        return cond();
     }
 }

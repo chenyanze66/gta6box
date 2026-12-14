@@ -429,10 +429,14 @@ def _forbid_if_readonly(what: str) -> None:
 
 
 def _prune_payload(latest: str) -> list[str]:
-    """只留 最新 + 初版，其余删除（删前记事件，可追溯）。"""
+    """A19：保留最新 3 个版本（latest + 最近两个历史版本）+ 基线，其余删除。"""
     if READONLY_FILES:
         return []
     keep = {latest, _baseline()}
+    # 回退 latest-1 / latest-2 时服务端仍要能下载到旧版本文件（原先只留 latest，回退必 404）
+    all_dirs = [os.path.basename(d) for d in glob.glob(os.path.join(FILES_DIR, "payload", "*")) if os.path.isdir(d)]
+    older = sorted((d for d in all_dirs if d != latest and VERSION_RE.match(d)), reverse=True)
+    keep.update(older[:2])
     removed: list[str] = []
     for d in glob.glob(os.path.join(FILES_DIR, "payload", "*")):
         name = os.path.basename(d)
