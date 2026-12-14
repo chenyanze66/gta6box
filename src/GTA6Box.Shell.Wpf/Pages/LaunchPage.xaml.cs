@@ -578,14 +578,10 @@ public partial class LaunchPage : UserControl
     {
         try
         {
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var candidates = new[]
-            {
-                Path.Combine(local, "AMD", "DxCache"),
-                Path.Combine(local, "NVIDIA", "DXCache"),
-                Path.Combine(local, "NVIDIA", "GLCache"),
-            };
-            return candidates.FirstOrDefault(d => Directory.Exists(d) && Directory.GetFiles(d).Length > 0);
+            // 只清本工具自己的缓存根（cache\larp），绝不碰显卡厂商的公共着色器缓存
+            if (string.IsNullOrWhiteSpace(Root)) return null;
+            var dir = CacheReport.CacheRoot(Root);
+            return Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any() ? dir : null;
         }
         catch { return null; }
     }

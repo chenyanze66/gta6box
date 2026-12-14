@@ -104,39 +104,43 @@ public partial class UpdatePage : UserControl
 
     private async Task RunCore()
     {
-        // 坑②：先查 /api/latest 比对，已最新就不 claim（不白占单槽）
-        var current = CurrentVersion();
-        var latest = await (LatestProbe ?? RealLatest)(CancellationToken.None);
-        if (latest is null)
-        {
-            OnDone(new ClientRunView(false, false, "查不到版本信息", "Network", 0, null, null, 0));
-            return;
-        }
-
-        // 壳更新（生产接线）：拿到 latest 之后判灰度命中，命中才下载+落 pending，不碰界面、不退出。
-        // 门禁通过 LatestProbe 注入假值，非空即不进这里——门禁绝不联网。
-        if (LatestProbe is null) await TryStageShellAsync();
-
-        if (!string.IsNullOrWhiteSpace(current) && SameVersion(latest, current))
-        {
-            OnDone(new ClientRunView(false, true, null, "", 0, current, latest, 0));
-            return;
-        }
-
-        var progress = new SyncProgress(OnProgress);
-        RunnerCalls++;   // 同步回调：Progress<T> 走 Post，门禁里没泵消息会丢进度
         try
         {
-            var runner = UpdateRunner ?? RealRunner;
-            var r = await runner(CancellationToken.None, progress);
-            OnDone(r);
-        }
-        catch (Exception ex)
-        {
-            OnDone(new ClientRunView(false, false, ex.Message, "Unknown", 0, null, null, 0));
+            // 坑②：先查 /api/latest 比对，已最新就不 claim（不白占单槽）
+            var current = CurrentVersion();
+            var latest = await (LatestProbe ?? RealLatest)(CancellationToken.None);
+            if (latest is null)
+            {
+                OnDone(new ClientRunView(false, false, "查不到版本信息", "Network", 0, null, null, 0));
+                return;
+            }
+
+            // 壳更新（生产接线）：拿到 latest 之后判灰度命中，命中才下载+落 pending，不碰界面、不退出。
+            // 门禁通过 LatestProbe 注入假值，非空即不进这里——门禁绝不联网。
+            if (LatestProbe is null) await TryStageShellAsync();
+
+            if (!string.IsNullOrWhiteSpace(current) && SameVersion(latest, current))
+            {
+                OnDone(new ClientRunView(false, true, null, "", 0, current, latest, 0));
+                return;
+            }
+
+            var progress = new SyncProgress(OnProgress);
+            RunnerCalls++;   // 同步回调：Progress<T> 走 Post，门禁里没泵消息会丢进度
+            try
+            {
+                var runner = UpdateRunner ?? RealRunner;
+                var r = await runner(CancellationToken.None, progress);
+                OnDone(r);
+            }
+            catch (Exception ex)
+            {
+                OnDone(new ClientRunView(false, false, ex.Message, "Unknown", 0, null, null, 0));
+            }
         }
         finally
         {
+            // 无论正常完成、提前 return 还是探测抛异常，都必须释放单飞锁并恢复按钮
             _running = false;
             if (FindName("BtnUpdateNow") is Button b) { b.IsEnabled = IsRegistered(); }
             if (FindName("TxtUpdateNow") is TextBlock t) t.Text = "立即更新";
