@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -42,7 +42,8 @@ internal static class VramDetectAssert
         var smi = NvidiaSmi();
         if (smi <= 0)
         {
-            log.Add("[VRAM] ③ 本机无 nvidia-smi，非 N 卡，本条跳过（不判 PASS）");
+            SelfTest.Skipped++;
+            log.Add("[VRAM] ③ SKIP 本机无 nvidia-smi，非 N 卡，本条跳过（不判 PASS；计入 skipped）");
         }
         else
         {

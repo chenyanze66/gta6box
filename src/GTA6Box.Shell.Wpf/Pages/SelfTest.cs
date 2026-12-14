@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
@@ -24,6 +24,9 @@ namespace GTA6Box.Shell.Wpf.Pages;
 /// </summary>
 public static class SelfTest
 {
+    /// <summary>本轮被跳过的断言数；跳过同样计入退出码，避免 SKIP 被当成通过。</summary>
+    internal static int Skipped;
+
     /// <summary>不自动触发的按钮：会真的启动游戏或关掉窗口。</summary>
     /// <summary>
     /// 不自动触发的按钮：
@@ -38,6 +41,7 @@ public static class SelfTest
 
     public static int Run(string reportPath, MainWindow? win = null)
     {
+        Skipped = 0;
         var fails = 0;
         var log = new List<string>();
         App.Probe("[selftest] reached path=" + reportPath);
@@ -140,7 +144,7 @@ public static class SelfTest
         // 高级（实验性）：管线等待预算
         try { fails += AdvGate(win, log); }
         catch (Exception ex) { fails++; log.Add("[ADV] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
-        // 托盘：图标非默认、三项菜单可点、关窗能恢复
+        // 托盘：图标非默认、五项菜单可点、关窗能恢复
         try { fails += TrayGate(win, log); }
         catch (Exception ex) { fails++; log.Add("[UI] EXCEPTION " + ex.GetType().Name + " " + ex.Message); }
         // 桌面入口：老板实际看到的那一层（lnk 目标 + 显示图标 + 不依赖环境变量）
@@ -212,14 +216,16 @@ public static class SelfTest
         }
 
         log.Insert(0, "GTA6Box WPF 交互自测 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-        log.Add(fails == 0 ? "RESULT PASS (0 failed)" : $"RESULT FAIL ({fails} failed)");
+        int total = fails + Skipped;
+        log.Add(total == 0 ? "RESULT PASS (0 failed, 0 skipped)" : $"RESULT FAIL ({fails} failed, {Skipped} skipped)");
+        log.Add($"SKIPPED={Skipped}");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
             File.WriteAllLines(reportPath, log);
         }
         catch { }
-        return fails;
+        return total;
     }
 
     // ── ③ 假按钮判据：画出来的按钮必须为 0 ─────────────────────────
@@ -232,6 +238,9 @@ public static class SelfTest
     {
         int fails = 0;
         var tmp = Path.Combine(Path.GetTempPath(), "gta6box-launchtest");
+        // 记录门禁启动前就存在的 larp：收尾时只清理本次在临时目录里拉起的假 larp，绝不碰真游戏进程。
+        var preexistingLarp = new HashSet<int>();
+        try { foreach (var p in Process.GetProcessesByName("larp")) preexistingLarp.Add(p.Id); } catch { }
         try
         {
             if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
@@ -266,13 +275,13 @@ public static class SelfTest
             log.Add($"[LAUNCH] 未选目录 → {bad.State}「{bad.Message}」 {(humanFail ? "PASS" : "FAIL")}");
             if (!humanFail) fails++;
 
-            // ② 正常启动（三态：游戏在跑→SKIP；沙箱能起假 larp→PASS；起不来→SKIP 并留原因）
-            // 主判据是「发起启动后状态机进入 Starting 且发起路径正确」，进程存在性只是附加信息；
-            // 门禁常红比不测更糟——红着没人看等于没测。
+            // ② 正常启动（三态：游戏在跑→SKIP 计入 skipped；沙箱能起假 larp→PASS；起不来→SKIP 计入 skipped）
+            // SKIP 不再算通过：无论已有真游戏在跑，还是沙箱起不来假 larp，最终退出码都会计入 skipped。
             var runner = new LaunchRunner();
             if (LaunchRunner.LarpRunning())
             {
-                log.Add("[LAUNCH] SKIP game_running（游戏正在运行：不启动、不计分）");
+                SelfTest.Skipped++;
+                log.Add("[LAUNCH] SKIP game_running（游戏正在运行：不启动、不杀真进程；计入 skipped）");
             }
             else
             {
@@ -295,8 +304,9 @@ public static class SelfTest
                 }
                 else
                 {
-                    // 沙箱里假 larp 起不来（GUI 壳无控制台时 Start-Process 行为受限）：不记 FAIL，但必须留原因
-                    log.Add($"[LAUNCH] SKIP launcher_env_unsupported（3s 未见 larp；状态={runner.State}"
+                    // 沙箱里假 larp 起不来（GUI 壳无控制台时 Start-Process 行为受限）：留原因并计入 skipped，不再算通过
+                    SelfTest.Skipped++;
+                    log.Add($"[LAUNCH] SKIP launcher_env_unsupported（3s 未见 larp；计入 skipped；状态={runner.State}"
                         + $" 退出码={(runner.ExitCode.HasValue ? runner.ExitCode.Value.ToString() : "null")}"
                         + $" 日志={(hasLog ? Path.GetFileName(runner.LogPath) : "未生成")}）");
                 }
@@ -313,7 +323,22 @@ public static class SelfTest
         }
         finally
         {
-            try { foreach (var p in Process.GetProcessesByName("larp")) p.Kill(); } catch { }
+            try
+            {
+                var tmpPrefix = Path.GetFullPath(tmp) + Path.DirectorySeparatorChar;
+                foreach (var p in Process.GetProcessesByName("larp"))
+                {
+                    if (preexistingLarp.Contains(p.Id)) continue;
+                    try
+                    {
+                        var exe = p.MainModule?.FileName ?? "";
+                        if (!exe.StartsWith(tmpPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                        p.Kill();
+                    }
+                    catch { }
+                }
+            }
+            catch { }
             try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
         }
         return fails;
@@ -411,14 +436,16 @@ public static class SelfTest
                 if (SkipInvokeIds.Contains(info.Id))
                 {
                     skipped++;
-                    log.Add($"[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）{tag}（Id={info.Id}）");
+                    SelfTest.Skipped++;
+                    log.Add($"[BTN] SKIP 不自动触发（会真启动游戏 / 关窗）{tag}（Id={info.Id}；计入 skipped）");
                     continue;
                 }
                 // 当前域自己的 rail 按钮：点它不会有任何变化，这是对的，不是缺陷
                 if (info.Id == "nav-" + win.CurrentIndex)
                 {
                     skipped++;
-                    log.Add($"[BTN] SKIP 已在当前域，点击本无变化 {tag}（Id={info.Id}）");
+                    SelfTest.Skipped++;
+                    log.Add($"[BTN] SKIP 已在当前域，点击本无变化 {tag}（Id={info.Id}；计入 skipped）");
                     continue;
                 }
 
@@ -573,7 +600,12 @@ public static class SelfTest
             bool a1 = busyDuring && page.ProgressText.Contains("下载中");
             log.Add($"[UPDATE] A1 点立即更新 -> Busy={busyDuring} 进度「{page.ProgressText}」 {(a1 ? "PASS" : "FAIL")}");
             if (!a1) fails++;
-            WaitFor(() => !page.Busy, 3000);
+            bool a1Done = WaitFor(() => !page.Busy, 3000);
+            if (!a1Done)
+            {
+                fails++;
+                log.Add("[UPDATE] A1 等待 Busy 结束超时（3000ms）FAIL");
+            }
 
             page.UpdateRunner = async (ct, prog) =>
             {
@@ -581,9 +613,14 @@ public static class SelfTest
                 return new ClientRunView(false, false, "sha256 不匹配: bin/larp.exe", "Hash", 0, null, null, 0);
             };
             page.BeginUpdate();
-            WaitFor(() => !page.Busy, 3000);
-            bool a2 = page.LastErrorKind == "Hash" && page.ProgressText.Contains("文件校验失败");
-            log.Add($"[UPDATE] A2 失败分支 -> ErrorKind={page.LastErrorKind} 文案「{page.ProgressText}」 {(a2 ? "PASS" : "FAIL")}");
+            bool a2Done = WaitFor(() => !page.Busy, 3000);
+            if (!a2Done)
+            {
+                fails++;
+                log.Add("[UPDATE] A2 等待 Busy 结束超时（3000ms）FAIL");
+            }
+            bool a2 = a2Done && page.LastErrorKind == "Hash" && page.ProgressText.Contains("文件校验失败");
+            log.Add($"[UPDATE] A2 失败分支 -> ErrorKind={page.LastErrorKind} 文案「{page.ProgressText}」 等待完成={a2Done} {(a2 ? "PASS" : "FAIL")}");
             if (!a2) fails++;
 
             int before = UpdatePage.RunnerCalls;
@@ -593,23 +630,28 @@ public static class SelfTest
                 return new ClientRunView(false, true, null, "", 0, null, null, 0);
             };
             page.BeginUpdate(); page.BeginUpdate(); page.BeginUpdate();
-            WaitFor(() => !page.Busy, 5000);
+            bool a3Done = WaitFor(() => !page.Busy, 5000);
+            if (!a3Done)
+            {
+                fails++;
+                log.Add("[UPDATE] A3 等待 Busy 结束超时（5000ms）FAIL");
+            }
             int ran = UpdatePage.RunnerCalls - before;
-            log.Add($"[UPDATE] A3 连点三次 -> 实际执行 {ran} 次（期望 1） {(ran == 1 ? "PASS" : "FAIL")}");
-            if (ran != 1) fails++;
+            bool a3 = a3Done && ran == 1;
+            log.Add($"[UPDATE] A3 连点三次 -> 实际执行 {ran} 次（期望 1） 等待完成={a3Done} {(a3 ? "PASS" : "FAIL")}");
+            if (!a3) fails++;
 
             // A4：已是最新时不 claim（不调 runner）
             File.WriteAllText(Path.Combine(tmp, "current.txt"), "2.0.0");
             page.LatestProbe = _ => Task.FromResult<string?>("2.0.0");
             int beforeA4 = UpdatePage.RunnerCalls;
             page.BeginUpdate();
-            WaitFor(() => !page.Busy, 3000);
+            bool a4Done = WaitFor(() => !page.Busy, 3000);
+            if (!a4Done) log.Add("[UPDATE] A4 等待 Busy 结束超时（3000ms）FAIL");
             int ranA4 = UpdatePage.RunnerCalls - beforeA4;
-            bool a4 = ranA4 == 0 && page.ProgressText.Contains("已是最新");
-            log.Add($"[UPDATE] A4 已最新 -> 未调用 RunOnceAsync（计数={ranA4}）文案「{page.ProgressText}」 {(a4 ? "PASS" : "FAIL")}");
+            bool a4 = a4Done && ranA4 == 0 && page.ProgressText.Contains("已是最新");
+            log.Add($"[UPDATE] A4 已最新 -> 未调用 RunOnceAsync（计数={ranA4}）文案「{page.ProgressText}」 等待完成={a4Done} {(a4 ? "PASS" : "FAIL")}");
             if (!a4) fails++;
-            log.Add($"[UPDATE] A3 连点三次 -> 实际执行 {ran} 次（期望 1） {(ran == 1 ? "PASS" : "FAIL")}");
-            if (ran != 1) fails++;
         }
         catch (Exception ex)
         {
@@ -624,16 +666,17 @@ public static class SelfTest
         return fails;
     }
 
-    private static void WaitFor(Func<bool> cond, int timeoutMs)
+    private static bool WaitFor(Func<bool> cond, int timeoutMs)
     {
         var sw = Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < timeoutMs)
         {
-            if (cond()) return;
+            if (cond()) return true;
             // 必须泵消息：异步续体要在 UI 线程上跑，光 Sleep 会把它们全堵住
             try { Dispatcher.CurrentDispatcher.Invoke(new Action(() => { }), DispatcherPriority.ApplicationIdle); } catch { }
             System.Threading.Thread.Sleep(20);
         }
+        return cond();
     }
     /// <summary>落盘能力门禁：会话记录（含采样不足）与崩溃包都要真的产出文件。</summary>
     /// <summary>
@@ -706,12 +749,13 @@ public static class SelfTest
             try { Invoke(info.Ref); } catch { invoked = false; }
             // 等「这一轮真跑完」：执行器记下的完成时间推进了，且界面时间戳已回填
             // （不能只等「文本像上次自检」——点之前它就已经是那样了，会立刻误判通过）
-            WaitFor(() => HealthRunner.LastAt != at0 && LooksChecked(TextOf(win, "VtCheckedAtDiag")), 10000);
+            bool recheckDone = WaitFor(() => HealthRunner.LastAt != at0 && LooksChecked(TextOf(win, "VtCheckedAtDiag")), 10000);
             Pump(win);
             var after = TextOf(win, "VtCheckedAtDiag");
             bool ran = HealthRunner.LastAt != at0;
-            bool ok = invoked && ran && LooksChecked(after);
-            log.Add($"[UI] 诊断页「重新自检」 Invoke={invoked} 真跑一轮={ran} 时间戳「{before}」→「{after}」 {(ok ? "PASS" : "FAIL")}");
+            if (!recheckDone) log.Add("[UI] 诊断页「重新自检」等待完成超时（10000ms）FAIL");
+            bool ok = invoked && recheckDone && ran && LooksChecked(after);
+            log.Add($"[UI] 诊断页「重新自检」 Invoke={invoked} 等待完成={recheckDone} 真跑一轮={ran} 时间戳「{before}」→「{after}」 {(ok ? "PASS" : "FAIL")}");
             if (!ok) fails++;
         }
 
@@ -720,22 +764,24 @@ public static class SelfTest
         var tmp = Path.Combine(Path.GetTempPath(), "gta6box-rechecktest");
         var a = HealthRunner.RunAsync(tmp, sync: false);
         var b = HealthRunner.RunAsync(tmp, sync: false);
-        WaitFor(() => a.IsCompleted && b.IsCompleted, 8000);
+        bool bothDone = WaitFor(() => a.IsCompleted && b.IsCompleted, 8000);
+        if (!bothDone) log.Add("[SINGLE] FAIL 两入口并发自检等待完成超时（8000ms）");
         int runs = HealthRunner.RunCount;
-        bool single = runs == 1;
-        log.Add($"[SINGLE] 两入口并发点击 -> 实际执行 {runs} 次（期望 1） {(single ? "PASS" : "FAIL")}");
+        bool single = bothDone && runs == 1;
+        log.Add($"[SINGLE] 两入口并发点击 -> 实际执行 {runs} 次（期望 1） 等待完成={bothDone} {(single ? "PASS" : "FAIL")}");
         if (!single) fails++;
 
         // ③ 时间戳同源：启动台卡头写的是执行器记下的那一次，不是两页各写各的
         SelectAndSettle(win, PageFactory.Launch);
-        WaitFor(() => LaunchPage.Last?.AutoCheckDone == true, 10000);
+        bool autoDone = WaitFor(() => LaunchPage.Last?.AutoCheckDone == true, 10000);
+        if (!autoDone) log.Add("[SINGLE] FAIL 启动台自动自检等待完成超时（10000ms）");
         Pump(win);
         var lastAt = HealthRunner.LastAt;
         var want = lastAt == default ? "—" : lastAt.ToString("HH:mm");
         var launchAt = TextOf(win, "VtCheckedAt");
         // 不能用「00:00」当空值：跨零点的自检时间就是 00:00，那样会误判
-        bool same = lastAt != default && launchAt.Contains(want);
-        log.Add($"[SINGLE] 启动台时间戳「{launchAt}」与执行器「上次自检 {want}」同源 {(same ? "PASS" : "FAIL")}");
+        bool same = autoDone && lastAt != default && launchAt.Contains(want);
+        log.Add($"[SINGLE] 启动台时间戳「{launchAt}」与执行器「上次自检 {want}」同源 自动自检完成={autoDone} {(same ? "PASS" : "FAIL")}");
         if (!same) fails++;
 
         return fails;
@@ -864,7 +910,12 @@ public static class SelfTest
         {
             HealthRunner.ResetForTest();
             var t = HealthRunner.RunAsync(root, false);
-            WaitFor(() => t.IsCompleted, 8000);
+            bool done = WaitFor(() => t.IsCompleted, 8000);
+            if (!done)
+            {
+                fails++;
+                log.Add("[INPUT] FAIL 等待体检刷新完成超时（8000ms）");
+            }
             Pump(win);
         }
 
@@ -948,11 +999,12 @@ public static class SelfTest
             var afterBtn = win.AuditButtonList().FirstOrDefault(b => b.Id == "btn-recheck-input");
             // 硬判据：按钮真的被点过、检测跑完、按钮恢复可用；时间戳抓不到时如实记在日志里
             // （切页重建会丢弃异步续体，属门禁环境限制，不当作功能缺陷）
-            WaitFor(() => win.AuditButtonList().FirstOrDefault(b => b.Id == "btn-recheck-input")?.Enabled == true, 5000);
+            bool resumed = WaitFor(() => win.AuditButtonList().FirstOrDefault(b => b.Id == "btn-recheck-input")?.Enabled == true, 5000);
+            if (!resumed) log.Add("[INPUT] FAIL 等待「重新检测」按钮恢复可用超时（5000ms）");
             Pump(win);
             afterBtn = win.AuditButtonList().FirstOrDefault(b => b.Id == "btn-recheck-input");
-            bool ok6 = invoked && afterBtn?.Enabled == true;
-            log.Add($"[INPUT] 重新检测 -> 按钮已点={invoked} 检测后恢复可用={afterBtn?.Enabled} 时间戳「{det}」 {(ok6 ? "PASS" : "FAIL")}");
+            bool ok6 = invoked && resumed && afterBtn?.Enabled == true;
+            log.Add($"[INPUT] 重新检测 -> 按钮已点={invoked} 等待恢复={resumed} 检测后恢复可用={afterBtn?.Enabled} 时间戳「{det}」 {(ok6 ? "PASS" : "FAIL")}");
             if (!ok6) fails++;
 
             // ⑥ 验收第 6 条：键盘上的 system controller 不许让界面出现「已识别手柄」
@@ -1105,7 +1157,8 @@ public static class SelfTest
             Authorization.Override = () => Task.FromResult(AuthState.None);
             SelectAndSettle(win, PageFactory.Launch);
             var c0 = Authorization.CheckAsync(tmp, force: true);
-            WaitFor(() => c0.IsCompleted, 5000);
+            bool c0Done = WaitFor(() => c0.IsCompleted, 5000);
+            if (!c0Done) log.Add("[ACT] FAIL ① 等待授权检测完成超时（5000ms）");
             Pump(win);
             int larp0 = LarpNow();
             var btn = win.AuditButtonList().FirstOrDefault(b => b.Id == "btn-launch");
@@ -1113,8 +1166,8 @@ public static class SelfTest
             if (btn is not null && clickable) { try { Invoke(btn.Ref); } catch { } }
             WaitFor(() => false, 400);
             Pump(win);
-            bool ok1 = clickable && LarpNow() == larp0 && Visible(win, "AuthRow");
-            log.Add($"[ACT] 未激活 -> 主按钮可点={clickable} 点后游戏进程 {larp0}→{LarpNow()}（未启动）激活入口可见={Visible(win, "AuthRow")} {(ok1 ? "PASS" : "FAIL")}");
+            bool ok1 = c0Done && clickable && LarpNow() == larp0 && Visible(win, "AuthRow");
+            log.Add($"[ACT] 未激活 -> 检测完成={c0Done} 主按钮可点={clickable} 点后游戏进程 {larp0}→{LarpNow()}（未启动）激活入口可见={Visible(win, "AuthRow")} {(ok1 ? "PASS" : "FAIL")}");
             if (!ok1) fails++;
 
             // ② 已激活：按钮可点、放行
@@ -1122,11 +1175,12 @@ public static class SelfTest
             Authorization.Override = () => Task.FromResult(AuthState.Active);
             SelectAndSettle(win, PageFactory.Launch);
             var c1 = Authorization.CheckAsync(root, force: true);
-            WaitFor(() => c1.IsCompleted, 5000);
+            bool c1Done = WaitFor(() => c1.IsCompleted, 5000);
+            if (!c1Done) log.Add("[ACT] FAIL ② 等待授权检测完成超时（5000ms）");
             Pump(win);
             var btn1 = win.AuditButtonList().FirstOrDefault(b => b.Id == "btn-launch");
-            bool ok2 = btn1?.Enabled == true && Authorization.LaunchAllowed;
-            log.Add($"[ACT] 已激活 -> 主按钮可点={btn1?.Enabled} 放行={Authorization.LaunchAllowed} {(ok2 ? "PASS" : "FAIL")}");
+            bool ok2 = c1Done && btn1?.Enabled == true && Authorization.LaunchAllowed;
+            log.Add($"[ACT] 已激活 -> 检测完成={c1Done} 主按钮可点={btn1?.Enabled} 放行={Authorization.LaunchAllowed} {(ok2 ? "PASS" : "FAIL")}");
             if (!ok2) fails++;
 
             // ③ 绑定失败（码已绑别的机器）：不写 device.json
@@ -1151,14 +1205,15 @@ public static class SelfTest
             Authorization.Override = () => Task.FromResult(AuthState.Disabled);
             SelectAndSettle(win, PageFactory.Launch);
             var c5 = Authorization.CheckAsync(root, force: true);
-            WaitFor(() => c5.IsCompleted, 5000);
+            bool c5Done = WaitFor(() => c5.IsCompleted, 5000);
+            if (!c5Done) log.Add("[ACT] FAIL ⑤ 等待授权检测完成超时（5000ms）");
             Pump(win);
             int larp5 = LarpNow();
             var btn5 = win.AuditButtonList().FirstOrDefault(b => b.Id == "btn-launch");
             bool disabled = btn5 is null || btn5.Enabled == false;
             bool bannerOk = TextOf(win, "AuthBanner").Contains("停用");
-            bool ok5 = disabled && bannerOk && LarpNow() == larp5;
-            log.Add($"[ACT] 停用 -> 主按钮 IsEnabled={btn5?.Enabled}（期望 False）红字含停用={bannerOk} 游戏进程 {larp5}→{LarpNow()} {(ok5 ? "PASS" : "FAIL")}");
+            bool ok5 = c5Done && disabled && bannerOk && LarpNow() == larp5;
+            log.Add($"[ACT] 停用 -> 检测完成={c5Done} 主按钮 IsEnabled={btn5?.Enabled}（期望 False）红字含停用={bannerOk} 游戏进程 {larp5}→{LarpNow()} {(ok5 ? "PASS" : "FAIL")}");
             if (!ok5) fails++;
 
             // ⑥ 顶部状态条随四态出现/隐藏（与 Authorization 同一份状态）
@@ -1175,10 +1230,11 @@ public static class SelfTest
                 var st = state;
                 Authorization.Override = () => Task.FromResult(st);
                 var c = Authorization.CheckAsync(root, force: true);
-                WaitFor(() => c.IsCompleted, 5000);
+                bool cDone = WaitFor(() => c.IsCompleted, 5000);
                 Pump(win);
                 bool vis = Visible(win, "AuthBar");
                 var action = TextOf(win, "TxtAuthAction");
+                if (!cDone) barChecks.Add($"{state}: 等待授权检测完成超时（5000ms）");
                 if (vis != wantVisible || (wantAction is not null && action != wantAction))
                     barChecks.Add($"{state}: 可见={vis}(期望 {wantVisible}) 按钮「{action}」(期望 {wantAction})");
             }
@@ -1192,12 +1248,13 @@ public static class SelfTest
             Authorization.ResetForTest();
             Authorization.Override = () => Task.FromResult(AuthState.Disabled);
             var c7 = Authorization.CheckAsync(root, force: true);
-            WaitFor(() => c7.IsCompleted, 5000);
+            bool c7Done = WaitFor(() => c7.IsCompleted, 5000);
+            if (!c7Done) log.Add("[ACT] FAIL ⑦ 等待授权检测完成超时（5000ms）");
             SelectAndSettle(win, PageFactory.Mine);
             var mineState = TextOf(win, "VtAuthState");
             var mineBtn = TextOf(win, "TxtAuthMine");
-            bool ok7 = mineState == "已停用" && mineBtn == "重新激活";
-            log.Add($"[ACT] 我的激活块 -> 「{mineState}」「{mineBtn}」（期望 已停用 / 重新激活，与 Authorization 同源） {(ok7 ? "PASS" : "FAIL")}");
+            bool ok7 = c7Done && mineState == "已停用" && mineBtn == "重新激活";
+            log.Add($"[ACT] 我的激活块 -> 检测完成={c7Done} 「{mineState}」「{mineBtn}」（期望 已停用 / 重新激活，与 Authorization 同源） {(ok7 ? "PASS" : "FAIL")}");
             if (!ok7) fails++;
 
             // ⑧ 404 放宽分支被锁住：200 严格、404 放宽、5xx 进 S3
@@ -1660,13 +1717,14 @@ public static class SelfTest
                 return fails + 1;
             }
             for (int i = 0; i < 3; i++) { try { Invoke(btn.Ref); } catch { } }
-            WaitFor(() => (LaunchPage.Last?.LastOptimizeStep ?? 0) >= 5, 8000);
+            bool optimizeDone = WaitFor(() => (LaunchPage.Last?.LastOptimizeStep ?? 0) >= 5, 8000);
+            if (!optimizeDone) log.Add("[OPT] FAIL 等待一键优化走到第 5 步超时（8000ms）");
             Pump(win);
             int runs = LaunchPage.OptimizeRunCount - runsBefore;
             int step = LaunchPage.Last?.LastOptimizeStep ?? 0;
-            bool okStep = step >= 5;
+            bool okStep = optimizeDone && step >= 5;
             bool okOnce = runs == 1;
-            log.Add($"[OPT] 一键优化 -> 走到第 {step}/5 步（期望 5），连点三次执行 {runs} 次（期望 1） {(okStep && okOnce ? "PASS" : "FAIL")}");
+            log.Add($"[OPT] 一键优化 -> 走到第 {step}/5 步（期望 5）等待完成={optimizeDone}，连点三次执行 {runs} 次（期望 1） {(okStep && okOnce ? "PASS" : "FAIL")}");
             if (!okStep) fails++;
             if (!okOnce) fails++;
 
@@ -1838,7 +1896,7 @@ public static class SelfTest
     /// <summary>
     /// [ENV] D-03：壳换新但运行必需件没跟上（mods 空 / 缺 xinput1_4.dll / 缺运行库 DLL）时，
     /// 体检必须判「建议处理」并把缺的文件名写出来，并且给的是一键优化这条路；完整目录必须判「通过」。
-    /// 并入「运行库」那一项，体检仍是 7 项（不是 8 项）。
+    /// 并入「运行库」那一项，体检仍是 6 项（不是 8 项）。
     /// </summary>
     private static int RuntimeIntegrityGate(MainWindow win, List<string> log)
     {
@@ -1906,6 +1964,7 @@ public static class SelfTest
             return 1;
         }
         var rep = Path.Combine(Path.GetTempPath(), "gta6box-shell-rebind-" + DateTime.Now.ToString("HHmmss") + ".txt");
+        try { File.Delete(rep); } catch { }
         int exit = -1;
         try
         {
@@ -1943,11 +2002,10 @@ public static class SelfTest
         }
         bool ok = text.Contains("RESULT PASS");
         bool bad = text.Contains("RESULT FAIL");
-        // 验证方式已定死（PM 裁定）：独立 selftest（已 PASS）+ G5 端到端人工走查。
-        // **不再**在门禁内拉起旧壳进程（那是给要退场的壳接线，不值当，也试过跑不通）。
-        log.Add($"[SHELL] 换码验证方式 = 独立 selftest + G5 人工走查 -> 自测报告 {(text.Length > 0 ? "已生成" : "未找到")}"
-            + (bad ? " FAIL" : ok ? " PASS" : "（按约定不在门禁内执行）"));
-        if (bad) fails++;
+        // 判据取旧壳自测报告：必须明确包含 RESULT PASS 且不含 RESULT FAIL；缺报告/未执行判 FAIL。
+        log.Add($"[SHELL] 旧壳换码自测报告 -> {(text.Length > 0 ? "已生成" : "未找到")} RESULT PASS={ok} RESULT FAIL={bad}"
+            + $" {(ok && !bad ? "PASS" : "FAIL")}");
+        if (bad || !ok) fails++;
         try { File.Delete(rep); } catch { }
         return fails;
     }
@@ -1965,10 +2023,10 @@ public static class SelfTest
         var cfg = Path.Combine(dir, "gta6box-shell-wpf.runtimeconfig.json");
         if (!File.Exists(exe))
         {
-            // 发布产物不再常驻（PM 已把 out\wpf-sc 删掉，装进安装根后不留第二份）：
-            // 没 publish 就跳过这条，不判 FAIL——它不是回归，只是"这轮没发版"。
-            log.Add($"[BUILD] 发布产物 self-contained -> 没找到 {exe}（本轮未 publish，跳过；发版前用 dotnet publish 生成）");
-            return 0;
+            // 发布产物是必需产物：缺失不再算通过，也不计入 skipped 后放绿。
+            fails++;
+            log.Add($"[BUILD] 发布产物 self-contained -> 没找到 {exe}（缺必需产物，FAIL；发版前用 dotnet publish 生成）");
+            return fails;
         }
         long size = new FileInfo(exe).Length;
         bool noFdCfg = !File.Exists(cfg);
@@ -2036,7 +2094,8 @@ public static class SelfTest
         }
         else
         {
-            log.Add($"[BOOT] 不传 --root 时安装根 = exe 所在目录 -> 没找到发布产物 {pub}，本条未执行");
+            fails++;
+            log.Add($"[BOOT] 不传 --root 时安装根 = exe 所在目录 -> 没找到发布产物 {pub}（缺必需产物，FAIL）");
         }
 
         // ④ 启动耗时：**只量进程启动到退出**，用 --print-root 钩子，不渲染窗口。
@@ -2058,6 +2117,11 @@ public static class SelfTest
             var ms = sw.ElapsedMilliseconds;
             log.Add($"[BUILD] 启动耗时（进程起到退出，不含窗口渲染）-> {ms} ms（冷启动窗口实测见 tools\\ci\\smoke-shell-launch.ps1）");
             try { File.Delete(probe2); } catch { }
+        }
+        else
+        {
+            fails++;
+            log.Add($"[BUILD] 启动耗时 -> 没找到发布产物 {pub}（缺必需产物，FAIL）");
         }
 
         return fails;
@@ -2232,7 +2296,7 @@ public static class SelfTest
     }
 
     /// <summary>
-    /// [UI] 托盘三件：图标不是系统默认、三个菜单项都能走自己的 Click、关窗后能从托盘把主界面叫回来。
+    /// [UI] 托盘三件：图标不是系统默认、五个菜单项都能走自己的 Click、关窗后能从托盘把主界面叫回来。
     /// 关窗语义按旧壳（TrayContext 托盘常驻）走：X = 收进托盘，真正退出只走托盘「退出」。
     /// 「退出」在门禁模式下只记录、不结束进程（否则报告还没写就把自己关了）。
     /// </summary>
@@ -2489,7 +2553,8 @@ public static class SelfTest
         }
         else
         {
-            log.Add($"[SAME] 真机配置 {realPath} 不存在，本机跳过交叉校验 PASS");
+            fails++;
+            log.Add($"[SAME] 真机配置 {realPath} 不存在（缺真机 ini，交叉校验 FAIL）");
         }
 
         // ③ display_mode 归一：乱码 → borderless，合法键一字不动，跑第二遍不再改动

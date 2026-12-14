@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -33,20 +33,12 @@ internal static class UpdateScheduleAssert
             ShellUpdateCheck.GameRunningForTest = false;
             ShellUpdateCheck.Override = _ => { hit++; return Task.FromResult(false); };
             UpdateScheduler.Start(root, firstMs: 150, intervalMs: 600_000);
-            var sw = Stopwatch.StartNew();
-            while (sw.ElapsedMilliseconds < 3000 && hit == 0)
-            {
-                try
-                {
-                    System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
-                        () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                }
-                catch { }
-                System.Threading.Thread.Sleep(20);
-            }
+            bool firstFired = WaitFor(() => hit >= 1, 3000);
             UpdateScheduler.Stop();
-            log.Add($"[UPD] ① 启动后自动检查一次（不点按钮）-> 触发次数={hit} {(hit >= 1 ? "PASS" : "FAIL")}");
-            if (hit < 1) fails++;
+            if (!firstFired) log.Add("[UPD] FAIL 等待启动后自动检查超时（3000ms）");
+            bool scheduled = firstFired && hit >= 1;
+            log.Add($"[UPD] ① 启动后自动检查一次（不点按钮）-> 等待完成={firstFired} 触发次数={hit} {(scheduled ? "PASS" : "FAIL")}");
+            if (!scheduled) fails++;
 
             // ② 周期与首查时长
             UpdateScheduler.Start(root, UpdateScheduler.FirstCheckMs, UpdateScheduler.IntervalMs);
@@ -94,5 +86,22 @@ internal static class UpdateScheduleAssert
             try { System.IO.Directory.Delete(root, true); } catch { }
         }
         return fails;
+    }
+
+    private static bool WaitFor(Func<bool> cond, int ms)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < ms)
+        {
+            if (cond()) return true;
+            try
+            {
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+                    () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+            catch { }
+            System.Threading.Thread.Sleep(20);
+        }
+        return cond();
     }
 }
