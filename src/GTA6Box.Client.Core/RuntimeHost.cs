@@ -63,7 +63,7 @@ public sealed class RuntimeHost
 
     public IReadOnlyDictionary<string, string> ReadSettings() => _runtime.ReadSettings(_installRoot, _gameDir);
 
-    public void WriteSettings(IReadOnlyDictionary<string, string> values, bool overwrite = false)
+    public void WriteSettings(IReadOnlyDictionary<string, string> values, bool overwrite = true)
         => _runtime.WriteSettings(_installRoot, _gameDir, values, overwrite);
 
     public string? CacheDir => _runtime.CacheDir(_installRoot);

@@ -22,7 +22,7 @@ import zipfile
 from typing import Any, Iterator
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 import store
@@ -299,6 +299,8 @@ def api_claim(body: ClaimIn):
     m = _manifest()
     if m is None:
         raise HTTPException(status_code=503, detail="还没发布任何版本")
+    if m.get("latest") in (m.get("revoked") or []):
+        return {"granted": False, "retry_after": ROLLOUT_RETRY, "reason": "revoked"}
     if not visible_to(body.device_id, m):
         return {"granted": False, "retry_after": ROLLOUT_RETRY, "reason": "rollout",
                 "rollout": _rollout(m)}
@@ -349,7 +351,7 @@ def api_ack(payload: dict):
     device_id = payload.get("device_id", "")
     token = payload.get("token", "")
     _auth(device_id, token)
-    store.ack([int(i) for i in payload.get("ids", [])])
+    store.ack([int(i) for i in payload.get("ids", [])], device_id)
     return {"ok": True}
 
 
@@ -393,7 +395,9 @@ def api_devices(q: str | None = None, ver: str | None = None, status: str | None
 
 
 @app.get("/api/devices/{device_id}")
-def api_device(device_id: str):
+def api_device(device_id: str, x_admin_token: str | None = Header(default=None),
+               x_session: str | None = Header(default=None)):
+    require_admin(x_admin_token, x_session, "admin")
     detail = store.device_detail(device_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="设备不存在")
@@ -732,8 +736,6 @@ def _rebuild_manifest(version: str, client: dict | None, x_session: str | None =
     if variants:
         m["mode"] = "archive"
         m["variants"] = variants
-        if "nvidia" not in variants:
-            m["archive"] = next(iter(variants.values()))
     else:
         m["mode"] = "files"
     if client:
@@ -1075,6 +1077,7 @@ def _require_device(request: Request) -> None:
 
 @app.get("/f/{version}/{name:path}")
 def api_file(version: str, name: str, request: Request):
+    version = _safe_version(version)
     # 只有已注册设备能下载，链接被转发也没用
     _require_device(request)
     base = os.path.realpath(os.path.join(FILES_DIR, "payload", version))

@@ -84,6 +84,8 @@ internal static class UpdateScheduler
             try { ShellUpdater.Log(root, "scheduler_run reason=" + reason + " root=" + (string.IsNullOrEmpty(root) ? "(empty)" : root)); } catch { }
             if (string.IsNullOrEmpty(root)) return;
             await Task.Run(() => ShellUpdateCheck.RunOnceAsync(root, reason)).ConfigureAwait(false);
+            // 壳检查之后继续驱动运行环境（payload）更新；内部单飞、与手动更新共享 UpdateGate。
+            await PayloadUpdateCheck.RunOnceAsync(root, reason).ConfigureAwait(false);
             try { ShellUpdater.Log(root, "scheduler_done reason=" + reason); } catch { }
         }
         catch { /* 后台任务永不许把壳搞崩 */ }

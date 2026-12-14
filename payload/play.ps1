@@ -27,6 +27,7 @@ if ($old -ne $game) { $game | Set-Content -Encoding utf8 $gameFile; Write-Host (
 $vramMb = 0
 $vramSmi = 0
 $vramReg = 0
+$vramWmi = 0
 try {
     if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
         $vramSmi = [int]((& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim())
@@ -36,7 +37,10 @@ try {
 if ($vramMb -le 0) {
     try {
         $vc = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($vc -and $vc.AdapterRAM -gt 0) { $vramMb = [int]([math]::Round($vc.AdapterRAM / 1MB)) }
+        if ($vc -and $vc.AdapterRAM -gt 0) {
+            $vramWmi = [int]([math]::Round($vc.AdapterRAM / 1MB))
+            $vramMb = $vramWmi
+        }
     } catch { }
 }
 # 档位：<=8G 用 Series S；8~10G 用 Series S 但提预算；>=10G 用 Series X（高保真）
@@ -86,9 +90,9 @@ $vramReg = Get-RegVramMb -Adapters $__adapters -Vendor 'NVIDIA'
 if ($__regVram -gt $vramMb) { $vramMb = $__regVram }
 if ($vramMb -le 0) { $vramMb = 8192 }   # 全都读不到时按 8G 处理，避免误锁 30
 
-# AMD 显存误报修正：非 NVIDIA 卡读到 <8G 多半是 32 位溢出（WMI 上限 4G），按 12G 处理
-# 否则 7800XT/6800XT 这类 16G 卡会被误判成 4G → 锁 30 + Series S
-if (-not $isNvidia -and $vramMb -lt 8192) { $vramMb = 12288 }
+# WMI AdapterRAM 是 32 位值，大显存会溢出成 4096 MB；只有“WMI 恰好 4096 且注册表没有 qwMemorySize 真实值”
+# 才按溢出嫌疑抬到 12288。注册表有真实值时按真实值分档，WMI 读到其它值时也按实测值分档。
+if (-not $isNvidia -and $vramWmi -eq 4096 -and $__regVram -le 0) { $vramMb = 12288 }
 
 # === MFG 解锁器判据：架构 + 显存 + HAGS 三条件，任一不满足都不给 ===
 # 内核事实（larp.exe 内嵌字符串）：LARP_MFG_UNLOCKER=1 在 Ada/Blackwell（RTX 40/50）是内置原生多倍帧生成，
@@ -201,8 +205,8 @@ foreach ($__envLine in $__envLines) { Write-Host $__envLine }
 $mfg = Get-MfgUnlockerDecision -IsNvidia $isNvidia -ArchName $nvArch -GpuName $nvGpuName -VramMb $vramMb -VramSmi $vramSmi -VramReg $vramReg -HagsOn $hagsOn
 Write-Host ('MFG_UNLOCKER: enable=' + $mfg.Enable + ' reason=' + $mfg.Reason + ' arch=' + $(if ($mfg.Arch) { $mfg.Arch } else { '-' }) + ' gpu=' + $(if ($mfg.Gpu) { $mfg.Gpu } else { '-' }) + ' vram=' + $mfg.VramMb + ' vram_smi=' + $mfg.VramSmi + ' vram_reg=' + $mfg.VramReg + ' hags=' + $mfg.HagsOn)
 
-# 不锁帧：给官方允许的最高值 1000（等价于不限制，机器能跑多少跑多少）
-$fpsCap = 1000
+# 不锁帧：settings/options 写合法值 default（引擎只认 default/30/40/60）；LARP_FRAME_RATE 环境变量用 0 表示不设
+$fpsCap = 'default'
 $useS = ($vramMb -le 8192)
 if ($SeriesS) { $useS = $true }
 if ($SeriesX) { $useS = $false }
@@ -277,14 +281,12 @@ if (Test-Path $ovFile) {
 if ($overrides['budget']) { $budget = [string]$overrides['budget'] }
 
 # 帧率上限覆盖（launch-overrides.json 的顶层键 frame_rate）。
-# 位置说明：必须写在第 226 行 env 注入之前——那里会把 $fpsCap 无条件写进 LARP_FRAME_RATE，
-# 而 env 的优先级高于 settings.ini。改 $fpsCap 才是唯一能穿透的路径；写成 env_LARP_FRAME_RATE
-# 会被第 226 行覆盖回去（这条通道以前是哑的）。
-# 合法值与 settings.ini 自带的声明保持一致：default / 30 / 40 / 60；default = 不限制（沿用 1000）。
+# 位置说明：必须在写 options.ini 和注入 LARP_FRAME_RATE 之前处理——env 会覆盖 settings.ini；
+# 改 $fpsCap 才会同时反映到 options.ini 与启动环境（旧版 env_LARP_FRAME_RATE 死键不会参与）。
+# settings/options 合法值：default / 30 / 40 / 60；default = 不限制（env 侧对应 0 = 不设）。
 if ($null -ne $overrides['frame_rate']) {
     $__fr = [string]$overrides['frame_rate']
-    if ($__fr -eq 'default') { $fpsCap = 1000 }
-    elseif ($__fr -in @('30', '40', '60')) { $fpsCap = [int]$__fr }
+    if ($__fr -in @('default', '30', '40', '60')) { $fpsCap = $__fr }
     else { Write-Host ('忽略 launch-overrides 的 frame_rate=' + $__fr + '：只接受 default/30/40/60') }
 }
 
@@ -381,9 +383,9 @@ if (-not $env:LARP_PROMPTS -and (Test-Path $__pmf)) {
 if (-not $env:LARP_PROMPTS) { $env:LARP_PROMPTS = 'xbox' }
 $env:LARP_TRAINER = '1'
 # 提示文字用键盘按键，不显示手柄图标（F10 里也能改）
-# 帧率交给 settings.ini 的 frame_rate（60）：帧生成 4x 才有意义（60 → 240 呈现）
-# 之前写死 0（不设上限）会盖掉设置里的 60，帧生成看起来等于没开
-$env:LARP_FRAME_RATE = [string]$fpsCap
+# 帧率交给 settings.ini 的 frame_rate；LARP_FRAME_RATE 会覆盖它，不锁帧时按引擎约定写 0（不设上限）
+# 锁帧时直接写 30/40/60；不再把设置里的 default 或历史非法值写进环境变量
+$env:LARP_FRAME_RATE = if ($fpsCap -eq 'default') { '0' } else { [string]$fpsCap }
 # 帧生成解锁器：判据在上面的 Get-MfgUnlockerDecision（按架构）。不给时必须清掉，
 # 免得用户环境里残留旧值把 30 系的 DLSS 超分搞挂。
 if ($mfg.Enable) { $env:LARP_MFG_UNLOCKER = '1' }

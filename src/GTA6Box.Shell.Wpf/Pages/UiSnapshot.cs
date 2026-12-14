@@ -77,6 +77,16 @@ public sealed class UiSnapshot
             var vram = VramInfo.ReadUsed();
             // 档位只按显存查表（附件 A §一），取不到就按 6144 保守档并标未识别，不写死机型名
             int? vramMb = vram is null || vram.Value.total <= 0 ? null : (int)Math.Round(vram.Value.total * 1024);
+            if (vramMb is null)
+            {
+                // 非 NVIDIA 卡 pdh 只能拿 used、total 为 0；改用 HardwareDetect 的注册表 qwMemorySize 识别总显存
+                try
+                {
+                    var hw = HardwareDetect.Load(root) ?? HardwareDetect.Detect(root);
+                    if (hw is not null && hw.VramMb > 0) vramMb = hw.VramMb;
+                }
+                catch { }
+            }
             var (tierInfo, tierMb, tierUnknown) = VramProfile.Resolve(vramMb);
             var ver = host.Probe().Version;
 

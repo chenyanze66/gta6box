@@ -859,15 +859,16 @@ function onExePicked(){
     return;
   }
   verBox.value = v;
-  btn.disabled = !(STATE.token && f.size > 1024 * 1024);
+  btn.disabled = !((STATE.session || STATE.token) && f.size > 1024 * 1024);
   st.textContent = '读到版本 ' + v + ' · ' + (f.size / 1048576).toFixed(1) + ' MB'
     + (f.size <= 1024 * 1024 ? '（文件太小，不像客户端）' : '');
-  if (!STATE.token) st.textContent += ' · 先到「设置」填管理 token';
+  if (!(STATE.session || STATE.token)) st.textContent += ' · 先登录或到「设置」填管理 token';
 }
 function uploadFile(url, file, ver, label){
   return new Promise(function(resolve, reject){
     var xhr = new XMLHttpRequest();
     xhr.open('POST', url + (ver ? ('?version=' + encodeURIComponent(ver)) : ''));
+    xhr.setRequestHeader('X-Session', STATE.session || '');
     xhr.setRequestHeader('X-Admin-Token', STATE.token || '');
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     var st = document.getElementById('upStatus');
@@ -888,7 +889,7 @@ function uploadFile(url, file, ver, label){
 function uploadClient(){
   var f = document.getElementById('exeFile').files[0];
   if (!f) { toast('warn', '先选一个 exe', ''); return; }
-  if (!STATE.token) { toast('err', '先到「设置」填管理 token', ''); return; }
+  if (!(STATE.session || STATE.token)) { toast('err', '先登录或到「设置」填管理 token', ''); return; }
   if (f.size < 1024 * 1024) { toast('warn', '这个文件太小了，不像客户端', ''); return; }
   var ver = parseVerFromName(f.name);
   if (!ver) {
@@ -961,15 +962,22 @@ async function toggleCode(code, disable){
   catch (e) { toast('err','操作失败', e.message); }
 }
 function exportCodes(){
-  fetch('api/admin/codes/export', { headers: { 'X-Admin-Token': STATE.token || '' } })
-    .then(function(r){ return r.blob(); })
+  var headers = {};
+  if (STATE.session) headers['X-Session'] = STATE.session;
+  if (STATE.token) headers['X-Admin-Token'] = STATE.token;
+  fetch('api/admin/codes/export', { headers: headers })
+    .then(function(r){
+      if (!r.ok) return r.text().then(function(t){ throw new Error(r.status + ' ' + (t || r.statusText)); });
+      return r.blob();
+    })
     .then(function(b){
       var a = document.createElement('a');
       a.href = URL.createObjectURL(b);
       a.download = 'gta6-codes.csv';
       a.click();
       URL.revokeObjectURL(a.href);
-    });
+    })
+    .catch(function(e){ toast('err', '导出失败', e.message); });
 }
 
 async function changeMyPassword(){

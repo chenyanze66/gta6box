@@ -742,10 +742,7 @@ def claim(device_id: str) -> dict[str, Any]:
                 if not (hq and hq["queued_at"] and (now - hq["queued_at"]) > STALLED_HEAD_SECS):
                     break
                 c.execute("UPDATE devices SET queued_at=? WHERE id=?", (now, head))
-                try:
-                    event("head_rotated", "队头 " + head + " 静默超时，移到队尾", head)
-                except Exception:
-                    pass
+                pending_events.append(("head_rotated", "队头 " + head + " 静默超时，移到队尾"))
                 head = _queue_head(c, now, latest)
             if head is not None and head != device_id:
                 pos = _queue_position(c, device_id, now, latest)
@@ -955,7 +952,7 @@ def heartbeat(device_id: str, running: bool, client_ver: str | None = None,
         row = c.execute("SELECT payload_ver FROM devices WHERE id=?", (device_id,)).fetchone()
         ver = (row["payload_ver"] if row else None) or ""
         need = bool(latest) and ver != latest
-        if need:
+        if need and running:
             c.execute("UPDATE devices SET queued_at=COALESCE(queued_at, ?) WHERE id=?", (now, device_id))
         else:
             c.execute("UPDATE devices SET queued_at=NULL WHERE id=?", (device_id,))
@@ -991,14 +988,15 @@ def pending(device: str) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def ack(ids: list[int]) -> None:
+def ack(ids: list[int], device_id: str) -> None:
     if not ids:
         return
     now = time.time()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         for i in ids:
-            c.execute("UPDATE instructions SET done_at=? WHERE id=?", (now, i))
+            c.execute("UPDATE instructions SET done_at=? WHERE id=? AND device=? AND done_at IS NULL",
+                      (now, i, device_id))
         c.execute("COMMIT")
 
 
@@ -1159,8 +1157,11 @@ def device_detail(device_id: str) -> dict[str, Any] | None:
                          "WHERE device=? ORDER BY id DESC LIMIT 20", (device_id,)).fetchall()
         insts = c.execute("SELECT id, kind, created_at, done_at FROM instructions "
                           "WHERE device=? ORDER BY id DESC LIMIT 10", (device_id,)).fetchall()
+    device = dict(row)
+    device.pop("token", None)
+    device.pop("fingerprint", None)
     return {
-        "device": dict(row),
+        "device": device,
         "reports": [dict(r) for r in reps],
         "instructions": [dict(i) for i in insts],
     }

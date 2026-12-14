@@ -75,7 +75,9 @@ public sealed class LaunchRunner
 
         if (LarpRunning())
         {
-            Set(LaunchState.Running, "游戏已经在运行，不用再起一份");
+            // 已有游戏进程时没有本实例的 _poll 负责收尾，不能进入 Busy/Running，否则之后一直起不来
+            Message = "游戏已经在运行，不用再起一份";
+            Changed?.Invoke();
             return;
         }
 

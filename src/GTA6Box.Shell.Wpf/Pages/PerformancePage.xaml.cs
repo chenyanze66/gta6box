@@ -39,6 +39,9 @@ public partial class PerformancePage : UserControl
           ("pill-displaymode","display_mode",    new[]{"borderless","windowed"}, "borderless"),
       };
 
+    /// <summary>五个可编辑胶囊对应的控件名：前三个是 Button，预算是内部 TextBlock，显示模式是 Button Vt5。</summary>
+    private static readonly string[] PillControlNames = { "Vt0", "Vt1", "Vt2", "VtBudget", "Vt5" };
+
     public PerformancePage()
     {
         InitializeComponent();
@@ -70,7 +73,7 @@ public partial class PerformancePage : UserControl
           ValuePopup.Show(btn, meta.Values, _ed.Draft[key], v =>
           {
               _ed.Draft[key] = v;
-              SetPillText(btn, ParamEditor.Label(key, v) + " ▾");
+              RefreshPillControls();
               RefreshDraft();
               // 选中后影响列与结论条立刻按新值重算（老板："选中的并不起效果"）
               UpdateImpacts(_lastSnap ?? UiSnapshot.Empty);
@@ -103,7 +106,8 @@ public partial class PerformancePage : UserControl
           string upLabel = Raw("Vt1Text");      // 与值胶囊同源：读界面实际显示值，不用档位推荐值
           string fgNow = Raw("Vt2Text");
 
-          SetImp("Imp1", $"本机 {vram} 显存，档位 {s.Tier}；预算当前 {ParamEditor.Label("stream_budget", s.Budget)}，调小省显存、调大远景更稳");
+          string budgetNow = Raw("VtBudget");
+          SetImp("Imp1", $"本机 {vram} 显存，档位 {s.Tier}；预算当前 {budgetNow}，调小省显存、调大远景更稳");
           // 纹理上限按本机档位给，不写死「最高可用高」这种与本机无关的话
           string texNow = Raw("Vt0Text");
           string texCeil = TextureCeiling(s.Tier);
@@ -122,7 +126,11 @@ public partial class PerformancePage : UserControl
           });
           SetImp("Imp5", $"由档位推导：{OutputOf(s.Output)}（主屏 {VramProfile.PrimaryScreen().W}×{VramProfile.PrimaryScreen().H}）");
 
-          SetImp("Imp6", "当前 无边框全屏；画面越界或掉分辨率时先切窗口化");
+          var modeValue = DisplayModeValue();
+          var modeLabel = ParamEditor.Label("display_mode", modeValue);
+          SetImp("Imp6", modeValue == "windowed"
+              ? $"当前 {modeLabel}；画面越界或掉分辨率时可调整窗口大小"
+              : $"当前 {modeLabel}；画面越界或掉分辨率时先切窗口化");
       }
 
       private void SetImp(string name, string text)
@@ -170,7 +178,7 @@ public partial class PerformancePage : UserControl
               System.Windows.Automation.AutomationProperties.GetAutomationId(b) == meta.Id);
           if (btn is null) return false;
           _ed.Draft[key] = value;
-          SetPillText(btn, ParamEditor.Label(key, value) + " ▾");
+          RefreshPillControls();
           RefreshDraft();
           UpdateImpacts(_lastSnap ?? UiSnapshot.Empty);
           SyncSummaryStrip();
@@ -213,10 +221,44 @@ public partial class PerformancePage : UserControl
           return "高";
       }
 
-      private static void SetPillText(Button btn, string text)
+    private static void SetPillText(Button btn, string text)
     {
         if (btn.Content is TextBlock tb) tb.Text = text;
         else btn.Content = text;
+    }
+
+    /// <summary>显示模式取值：草稿优先，其次本机实际值，最后才用参数定义里的默认值。</summary>
+    private string DisplayModeValue()
+    {
+        if (_ed is not null)
+        {
+            if (_ed.Draft.TryGetValue("display_mode", out var draft) && !string.IsNullOrWhiteSpace(draft)) return draft;
+            if (_ed.Actual.TryGetValue("display_mode", out var actual) && !string.IsNullOrWhiteSpace(actual)) return actual;
+        }
+        return ParamEditor.Defs.FirstOrDefault(d => d.Key == "display_mode")?.Current ?? "borderless";
+    }
+
+    /// <summary>按草稿统一刷新五个可编辑参数控件；预算 VtBudget、显示模式 Vt5 与前三项走同一条路。</summary>
+    private void RefreshPillControls()
+    {
+        if (_ed is null) return;
+        for (int i = 0; i < Pills.Length && i < PillControlNames.Length; i++)
+        {
+            var p = Pills[i];
+            var value = _ed.Draft.TryGetValue(p.Key, out var draft) && !string.IsNullOrWhiteSpace(draft)
+                ? draft
+                : _ed.Actual.TryGetValue(p.Key, out var actual) ? actual : p.Recommend;
+            var text = ParamEditor.Label(p.Key, value) + " ▾";
+            switch (FindName(PillControlNames[i]))
+            {
+                case Button b:
+                    SetPillText(b, text);
+                    break;
+                case TextBlock tb:
+                    tb.Text = text;
+                    break;
+            }
+        }
     }
 
     private string PillText(Button btn) =>
@@ -227,9 +269,10 @@ public partial class PerformancePage : UserControl
     {
         var ed = Editor;
         foreach (var p in Pills) ed.Draft[p.Key] = p.Recommend;
-        for (int i = 0; i < Pills.Length; i++)
-            if (FindName("Vt" + i) is Button b) SetPillText(b, Pills[i].Recommend + " ▾");
+        RefreshPillControls();
         RefreshDraft();
+        UpdateImpacts(_lastSnap ?? UiSnapshot.Empty);
+        SyncSummaryStrip();
         ShellStatus.Note("套用推荐值：草稿已铺满六项");
     }
 
@@ -238,9 +281,10 @@ public partial class PerformancePage : UserControl
     {
         if (_ed is null) return;
         foreach (var d in ParamEditor.Defs) _ed.Draft[d.Key] = _ed.Actual[d.Key];
-        for (int i = 0; i < Pills.Length; i++)
-            if (FindName("Vt" + i) is Button b) SetPillText(b, _ed.Draft[Pills[i].Key] + " ▾");
+        RefreshPillControls();
         RefreshDraft();
+        UpdateImpacts(_lastSnap ?? UiSnapshot.Empty);
+        SyncSummaryStrip();
         ShellStatus.Note("恢复默认：草稿已清回本机当前值");
     }
 
@@ -323,13 +367,12 @@ public partial class PerformancePage : UserControl
         // 值胶囊一律按真实草稿值 + 中文映射渲染（XAML 里的初始文本只是占位，不许当数据）
         if (_ed is not null)
         {
-            foreach (var p in Pills)
-            {
-                var btn = Visuals<Button>(this).FirstOrDefault(b =>
-                    System.Windows.Automation.AutomationProperties.GetAutomationId(b) == p.Id);
-                if (btn is not null && _ed.Draft.TryGetValue(p.Key, out var cur))
-                    SetPillText(btn, ParamEditor.Label(p.Key, cur) + " ▾");
-            }
+            RefreshPillControls();
+        }
+        else
+        {
+            if (FindName("VtBudget") is TextBlock budget) budget.Text = ParamEditor.Label("stream_budget", s.Budget) + " ▾";
+            if (FindName("Vt5Text") is TextBlock mode) mode.Text = ParamEditor.Label("display_mode", DisplayModeValue()) + " ▾";
         }
         // 档位只从显存查表得来（附件 A §一），这里不写死任何机型名
         if (FindName("TxtTier") is TextBlock tier) tier.Text = s.Tier;
@@ -338,10 +381,6 @@ public partial class PerformancePage : UserControl
         TreeBinder.Replace(this, "超分 性能 540p", "超分 " + s.Upscaler);
         TreeBinder.Replace(this, "帧生成 2×", "帧生成 " + s.FrameGen);
         TreeBinder.Replace(this, "帧率上限 不限（建议 60）", "帧率上限 " + s.FpsCap);
-        // 两项从"只读胶囊"改成可点值胶囊（老板：F10 能调，工具也能调）
-        if (FindName("VtBudget") is TextBlock budget) budget.Text = s.Budget + " ▾";
-
-        if (FindName("Vt5Text") is TextBlock mode) mode.Text = ParamEditor.Label("display_mode", "borderless") + " ▾";
         // 帧率那条 env 通道现在是哑的（play.ps1:226 无条件注入在后），如实标注，不假装生效
 
         UpdateImpacts(s);
@@ -370,15 +409,16 @@ public partial class PerformancePage : UserControl
 
     public void AdjustRowsPublic() => AdjustRows();
 
-    /// <summary>行高自适应：clamp(可用高/7, 47, 70)，两档都能出满 7 行。</summary>
+    /// <summary>行高自适应：XAML 实际为表头 + 6 行数据（共 7 行），按 6 个数据行铺满可用高度（clamp 47..70）。</summary>
     private void AdjustRows()
     {
         var table = FindTable();
-        if (table is null || table.RowDefinitions.Count < 8) return;
+        if (table is null || table.RowDefinitions.Count < 7) return;
         double avail = table.ActualHeight - table.RowDefinitions[0].ActualHeight;
         if (avail <= 0) return;
-        double h = Math.Floor(Math.Clamp(avail / 7.0, 47, 70));
-        for (int i = 1; i < 8; i++) table.RowDefinitions[i].Height = new GridLength(h);
+        int dataRows = table.RowDefinitions.Count - 1;
+        double h = Math.Floor(Math.Clamp(avail / dataRows, 47, 70));
+        for (int i = 1; i < table.RowDefinitions.Count; i++) table.RowDefinitions[i].Height = new GridLength(h);
         LastTableHeight = avail; LastRowHeight = h;
     }
 
@@ -411,7 +451,7 @@ public partial class PerformancePage : UserControl
         void Walk(DependencyObject d)
         {
             if (hit is not null) return;
-            if (d is Grid g && g.RowDefinitions.Count >= 8 && g.ColumnDefinitions.Count == 3) { hit = g; return; }
+            if (d is Grid g && g.RowDefinitions.Count >= 7 && g.ColumnDefinitions.Count == 3) { hit = g; return; }
             int c = VisualTreeHelper.GetChildrenCount(d);
             for (int i = 0; i < c; i++) Walk(VisualTreeHelper.GetChild(d, i));
         }

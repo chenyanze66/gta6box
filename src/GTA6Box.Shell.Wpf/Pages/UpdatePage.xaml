@@ -78,7 +78,7 @@
                             <TextBlock Text="recommended" Foreground="{StaticResource B.Warn}" Style="{StaticResource T.Dim}" VerticalAlignment="Center" /></Border>
                     </StackPanel>
                     <TextBlock Text="还没有检查过更新。点「检查更新」获取最新版本，更新包约 250MB。" Style="{StaticResource T.Dim}" Margin="0,8,0,0" TextWrapping="Wrap" />
-                    <Grid Margin="0,12,0,8"><Border Height="8" CornerRadius="4" Background="{StaticResource B.CardHover}" /><Border Height="8" CornerRadius="4" Width="0" HorizontalAlignment="Left" Background="{StaticResource G.Bar}" /></Grid>
+                    <Grid Margin="0,12,0,8"><Border Height="8" CornerRadius="4" Background="{StaticResource B.CardHover}" /><Border x:Name="BarFill" Height="8" CornerRadius="4" Width="0" HorizontalAlignment="Left" Background="{StaticResource G.Bar}" /></Grid>
 
                     <Grid><TextBlock x:Name="PhaseLine" Text="未开始" Style="{StaticResource T.Dim}" />
                         <TextBlock x:Name="BytesLine" Text="0% · 已下 0.0 / 250.4 MB" Style="{StaticResource T.Dim}" HorizontalAlignment="Right" /></Grid>

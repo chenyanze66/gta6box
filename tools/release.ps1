@@ -32,6 +32,79 @@ if ($ver -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{4}$') { throw "客户端版本号�
 $Version = $ver
 Write-Host ('     版本: ' + $Version)
 
+# 上传前包结构前检：必须在 [2/6] 打包之前通过，缺件或版本不一致时不打包、不上传。
+$payloadRoot = $PayloadDir
+if (-not (Test-Path -LiteralPath $payloadRoot -PathType Container)) {
+    throw ('运行环境目录不存在：' + $payloadRoot)
+}
+$payloadProblems = @()
+$larpPath = Join-Path $payloadRoot 'bin\larp.exe'
+if (-not (Test-Path -LiteralPath $larpPath -PathType Leaf)) {
+    $payloadProblems += '缺少 bin\larp.exe'
+} else {
+    $larpBytes = (Get-Item -LiteralPath $larpPath).Length
+    $larpMinBytes = 15 * 1MB
+    if ($larpBytes -lt $larpMinBytes) {
+        $payloadProblems += ('bin\larp.exe 只有 ' + $larpBytes + ' 字节，小于 15MB（' + $larpMinBytes + ' 字节）')
+    }
+}
+$binDir = Join-Path $payloadRoot 'bin'
+if (-not (Test-Path -LiteralPath $binDir -PathType Container)) {
+    $payloadProblems += '缺少 bin 目录'
+} else {
+    $binCount = @(Get-ChildItem -LiteralPath $binDir -Recurse -File).Count
+    if ($binCount -lt 200) {
+        $payloadProblems += ('bin 目录下只有 ' + $binCount + ' 个文件，少于 200 个')
+    }
+}
+foreach ($requiredFile in @('runtime.json', 'play.ps1', 'quality-preset.ps1')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $payloadRoot $requiredFile) -PathType Leaf)) {
+        $payloadProblems += ('缺少 ' + $requiredFile)
+    }
+}
+$modsDir = Join-Path $payloadRoot 'mods'
+if (-not (Test-Path -LiteralPath $modsDir -PathType Container)) {
+    $payloadProblems += '缺少 mods 目录'
+} else {
+    $modsCount = @(Get-ChildItem -LiteralPath $modsDir -Recurse -File).Count
+    if ($modsCount -lt 50) {
+        $payloadProblems += ('mods 目录下只有 ' + $modsCount + ' 个文件，少于 50 个')
+    }
+}
+# 版本一致性：与 pack-payload 同口径，仅忽略前导 v 与大小写；dev 后缀保留。
+$runtimePath = Join-Path $payloadRoot 'runtime.json'
+$playPath = Join-Path $payloadRoot 'play.ps1'
+if ((Test-Path -LiteralPath $runtimePath -PathType Leaf) -and (Test-Path -LiteralPath $playPath -PathType Leaf)) {
+    $runtimeInfo = $null
+    $runtimeParsed = $false
+    try {
+        $runtimeInfo = Get-Content -LiteralPath $runtimePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $runtimeParsed = $true
+    } catch {
+        $payloadProblems += ('runtime.json 不是有效 JSON：' + $_.Exception.Message)
+    }
+    $firstLine = [string](Get-Content -LiteralPath $playPath -TotalCount 1 -Encoding UTF8)
+    $playVerMatch = [regex]::Match($firstLine, 'v?(\d+\.\d+\.\d+[A-Za-z]*)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $runtimeVersion = ''
+    if ($runtimeParsed) {
+        if ($null -ne $runtimeInfo -and $null -ne $runtimeInfo.version) { $runtimeVersion = ([string]$runtimeInfo.version).Trim() }
+        if (-not $runtimeVersion) { $payloadProblems += 'runtime.json 缺 version' }
+    }
+    if (-not $playVerMatch.Success) {
+        $payloadProblems += 'play.ps1 第一行找不到版本号'
+    }
+    if ($runtimeVersion -and $playVerMatch.Success) {
+        $normRuntime = $runtimeVersion.TrimStart('v', 'V').ToLowerInvariant()
+        $normPlay = $playVerMatch.Groups[1].Value.TrimStart('v', 'V').ToLowerInvariant()
+        if ($normRuntime -ne $normPlay) {
+            $payloadProblems += ('版本不一致：runtime.json.version=' + $runtimeVersion + '，play.ps1 第一行=' + $playVerMatch.Groups[1].Value)
+        }
+    }
+}
+if ($payloadProblems.Count -gt 0) {
+    throw ('运行环境包前检失败（' + $payloadRoot + '）：' + ($payloadProblems -join '；'))
+}
+
 Write-Host '[2/6] 打包运行环境'
 $zip = Join-Path $env:TEMP ('payload-' + $Version + '.zip')
 if (Test-Path $zip) { Remove-Item $zip -Force }
