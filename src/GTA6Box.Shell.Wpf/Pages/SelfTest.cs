@@ -1713,6 +1713,7 @@ public static class SelfTest
 
             // ② 五步顺序 + 进度递增；连点三次只跑一次
             int runsBefore = LaunchPage.OptimizeRunCount;
+            LaunchPage.Last?.ResetOptimizeStepForTest();   // 上一轮（按钮门禁真点过）留下的 5 会让 WaitFor 立即返回
             var btn = win.AuditButtonList().FirstOrDefault(b => b.Id == "btn-optimize");
             if (btn is null)
             {

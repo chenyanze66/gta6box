@@ -415,9 +415,9 @@ public partial class LaunchPage : UserControl
                 changes.AddRange(chg);
             }
 
-            // 3/5 按需清缓存（本机有预编译记录才清，没记录不动）
+            // 3/5 按需清缓存：清理缓存的唯一入口是诊断页（用户确认 + CacheCleanup 策略）；
+            // 一键优化不再删任何缓存 —— 之前删厂商公共缓存是事故，直接删 cache\larp 会把 23 万个复用中的文件清空且卡死。
             Step(3);
-            try { cleaned = await Task.Run(() => CleanShaderCacheIfAny()); } catch { }
 
             // 4/5 体检
             Step(4);
@@ -481,6 +481,13 @@ public partial class LaunchPage : UserControl
 
     /// <summary>门禁：最近一次优化走到了第几步。</summary>
     public int LastOptimizeStep { get; private set; }
+
+    /// <summary>门禁：清掉上一轮留下的进度，避免“已是 5”让等待立即返回、读到新的一轮还在 4。</summary>
+    public void ResetOptimizeStepForTest()
+    {
+        LastOptimizeStep = 0;
+        if (FindName("TxtOptimize") is TextBlock t) t.Text = "一键优化";
+    }
 
     private void Pump()
     {
@@ -559,32 +566,8 @@ public partial class LaunchPage : UserControl
         return (wrote, bad.Count, changes);
     }
 
-    /// <summary>有预编译缓存才清；没有就返回 0，不弹「没什么可清」这种噪音。</summary>
-    private int CleanShaderCacheIfAny()
-    {
-        if (OptimizeDryRun) return 0;
-        try
-        {
-            var dir = ShaderCacheDir();
-            if (dir is null || !Directory.Exists(dir)) return 0;
-            var files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
-            foreach (var f in files) { try { File.Delete(f); } catch { } }
-            return files.Length;
-        }
-        catch { return 0; }
-    }
-
-    private string? ShaderCacheDir()
-    {
-        try
-        {
-            // 只清本工具自己的缓存根（cache\larp），绝不碰显卡厂商的公共着色器缓存
-            if (string.IsNullOrWhiteSpace(Root)) return null;
-            var dir = CacheReport.CacheRoot(Root);
-            return Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any() ? dir : null;
-        }
-        catch { return null; }
-    }
+    // 缓存清理统一走诊断页：用户确认 + CacheCleanup 的分域策略（images/pipelines/shaders 阈值），
+    // 不在这里无差别删整个 cache\larp（那是 20 多万个复用中的文件，全删既慢又会让下次进游戏长时间卡顿）。
 
     /// <summary>缓存行：正常态整行 Collapsed（UIA 里不存在），只有异常才给一句人话 + 清理入口。</summary>
     private void UpdateCacheRow(UiSnapshot s)
@@ -596,11 +579,35 @@ public partial class LaunchPage : UserControl
         row.Visibility = Visibility.Collapsed;
     }
 
+    /// <summary>清理只在用户点按钮 + 弹窗确认后执行（与诊断页同一套 CacheCleanup 策略）。</summary>
     private void OnCacheClean(object sender, RoutedEventArgs e)
     {
-        int n = CleanShaderCacheIfAny();
-        ShellStatus.Note(n > 0 ? $"已清理 {n} 个缓存文件" : "没有可清理的缓存");
-        if (FindName("CacheRow") is Grid row) row.Visibility = Visibility.Collapsed;
+        var owner = Window.GetWindow(this);
+        if (CacheReport.IsGameRunning())
+        {
+            ShellStatus.Note("缓存清理：游戏运行中，退出后再清理");
+            return;
+        }
+        var snap = CacheReport.LoadCached(Root) ?? CacheReport.Measure(Root);
+        long before = snap.TotalBytes;
+        long reclaim = snap.ReclaimableBytes;
+        ShellDialog.Show(owner, "清理缓存",
+            new (string, string)[]
+            {
+                ("清理前", CacheReport.Human(before)),
+                ("可释放", CacheReport.Human(reclaim)),
+            },
+            $"清理会释放约 {CacheReport.Human(reclaim)}，下次进游戏要重新编译着色器，前 5–12 分钟会更卡。确定清理吗？",
+            new (string, Action?, bool)[]
+            {
+                ("确定清理", () =>
+                {
+                    var r = CacheCleanup.Run(Root, confirmed: true);
+                    ShellStatus.Note(r.Ran ? $"已释放 {CacheReport.Human(r.Freed)}" : "缓存清理未执行：" + (r.Refused ?? "未知原因"));
+                    if (r.Ran && FindName("CacheRow") is Grid row) row.Visibility = Visibility.Collapsed;
+                }, false),
+                ("取消", null, true),
+            });
     }
 
     /// <summary>回滚上次（已移入性能页二级，这里保留能力供性能页调用）。</summary>
