@@ -2,8 +2,8 @@
 
 部署：uvicorn + systemd + Caddy handle_path /gta6/*
 客户端接口：register / claim / progress / report / latest / pending / diag
-管理接口：overview / devices / versions / events / health/full / rollout / revoke / retry / slot
-鉴权：读接口开放；写接口需要 X-Admin-Token（GTA6_ADMIN_TOKEN 或 data/.admin_token）
+管理接口：overview / devices / versions / events / rollout / revoke / retry / slot
+鉴权：后台数据读写接口需要管理员（X-Admin-Token / X-Session）；health/latest/compat/status 保持公开
 """
 from __future__ import annotations
 
@@ -296,6 +296,8 @@ def api_latest():
 @app.post("/api/claim")
 def api_claim(body: ClaimIn):
     _auth(body.device_id, body.token)
+    if store.entitlement(body.device_id).get("state") == "disabled":
+        return {"granted": False, "retry_after": ROLLOUT_RETRY, "reason": "disabled"}
     m = _manifest()
     if m is None:
         raise HTTPException(status_code=503, detail="还没发布任何版本")
@@ -372,7 +374,9 @@ def api_diag(body: DiagIn):
 # ---------------- 管理接口（只读） ----------------
 
 @app.get("/api/overview")
-def api_overview():
+def api_overview(x_admin_token: str | None = Header(default=None),
+                 x_session: str | None = Header(default=None)):
+    require_admin(x_admin_token, x_session, "maintainer")
     m = _manifest() or {}
     latest = m.get("latest")
     rate = RATE_KBPS  # 0 = 用实测值
@@ -388,7 +392,10 @@ def api_overview():
 
 @app.get("/api/devices")
 def api_devices(q: str | None = None, ver: str | None = None, status: str | None = None,
-                page: int = 1, size: int = 20):
+                page: int = 1, size: int = 20,
+                x_admin_token: str | None = Header(default=None),
+                x_session: str | None = Header(default=None)):
+    require_admin(x_admin_token, x_session, "maintainer")
     m = _manifest() or {}
     return store.devices_page(q, ver, status, max(1, page), min(200, max(1, size)), m.get("latest"),
                               (m.get("client") or {}).get("version"))
@@ -483,7 +490,9 @@ def _client_info(m: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/api/versions")
-def api_versions():
+def api_versions(x_admin_token: str | None = Header(default=None),
+                 x_session: str | None = Header(default=None)):
+    require_admin(x_admin_token, x_session, "maintainer")
     m = _manifest() or {}
     counts = store.versions_counts()
     items = []
@@ -509,7 +518,10 @@ def api_versions():
 
 
 @app.get("/api/events")
-def api_events(level: str | None = None, device: str | None = None, page: int = 1, size: int = 50):
+def api_events(level: str | None = None, device: str | None = None, page: int = 1, size: int = 50,
+               x_admin_token: str | None = Header(default=None),
+               x_session: str | None = Header(default=None)):
+    require_admin(x_admin_token, x_session, "maintainer")
     return store.events_page(level, device, max(1, page), min(200, max(1, size)))
 
 
@@ -1070,13 +1082,15 @@ def api_client_file(name: str, request: Request):
 
 
 def _require_device(request: Request) -> None:
-    """只有已注册设备能下载游戏层文件，防止链接被直接转发。"""
+    """只有已注册且未停用的设备能下载游戏层文件，防止链接被直接转发。"""
     device_id = (request.headers.get("x-device-id") or "").strip()
     token = (request.headers.get("x-device-token") or "").strip()
     if not device_id or not token:
         raise HTTPException(status_code=401, detail="需要设备授权（未登记的设备不能下载）")
     if not store.auth(device_id, token):
         raise HTTPException(status_code=403, detail="设备未授权或已失效")
+    if store.entitlement(device_id).get("state") == "disabled":
+        raise HTTPException(status_code=403, detail="设备授权已停用")
 
 
 @app.get("/f/{version}/{name:path}")
