@@ -88,6 +88,69 @@ internal static class LaunchFailReportAssert
                 + $" {(missing && logStill ? "PASS" : "FAIL")}");
             if (!(missing && logStill)) fails++;
 
+            // ⑥ play.log + play.log.err 两段都在、顺序对、ANSI 剥净
+            //    play.log 只有启动头（Write-Host 被重定向截断），引擎真日志在 play.log.err
+            File.WriteAllLines(Path.Combine(logDir, "play.log"), new[]
+            {
+                "[05:00:01] play.ps1 = play.ps1",
+                "[05:00:02] settings first apply",
+            });
+            var esc = ((char)27).ToString();
+            File.WriteAllLines(Path.Combine(logDir, "play.log.err"), new[]
+            {
+                "[INFO] launcher start",
+                esc + "[2m[FRAME] fps=42 low=18" + esc + "[0m",
+                esc + "[32m[GPU] device_removed 0x887A0005" + esc + "[0m",
+                "[31m[PLAIN] raw sgr without esc[0m",
+            });
+            var text4 = LaunchFailReport.BuildSummary(root, paths, -2005270523, "launcher_return");
+            bool seg1 = text4.Contains("===== play.log (tail 200) =====");
+            bool seg2 = text4.Contains("===== play.log.err (tail 400) =====");
+            bool ord2 = seg1 && seg2 &&
+                        text4.IndexOf("===== play.log (tail 200) =====", StringComparison.Ordinal)
+                        < text4.IndexOf("===== play.log.err (tail 400) =====", StringComparison.Ordinal);
+            bool engineLine = text4.Contains("device_removed 0x887A0005") && text4.Contains("fps=42 low=18");
+            bool noEsc = !text4.Contains(esc);
+            bool noSgr = !text4.Contains("[2m") && !text4.Contains("[32m") && !text4.Contains("[31m")
+                         && !text4.Contains("[0m");
+            bool ok6 = seg1 && seg2 && ord2 && engineLine && noEsc && noSgr;
+            log.Add($"[LAUNCH] ⑥ play.log + play.log.err 两段 -> 两段={seg1 && seg2} 顺序={ord2}"
+                + $" 引擎行在={engineLine} 无ESC={noEsc} 无SGR={noSgr} {(ok6 ? "PASS" : "FAIL")}");
+            if (!ok6) fails++;
+
+            // ⑦ play.log.err 不存在 -> 明确 (missing)，play.log 段仍在
+            File.Delete(Path.Combine(logDir, "play.log.err"));
+            var text5 = LaunchFailReport.BuildSummary(root, paths, -2005270523, "launcher_return");
+            bool errMissing = text5.Contains("play.log.err=(missing)");
+            bool playStill = text5.Contains("===== play.log (tail 200) =====");
+            log.Add($"[LAUNCH] ⑦ play.log.err 缺失 -> 含(missing)={errMissing} play.log 段仍在={playStill}"
+                + $" {(errMissing && playStill ? "PASS" : "FAIL")}");
+            if (!(errMissing && playStill)) fails++;
+
+            // ⑧ 引擎正在写时也要能取证。分两态（FileShare 是双方协商的，OS 层面不给绕过）：
+            //    a) 持有者用 FileShare.Read（PowerShell 重定向的典型模式）→ 必须读得到；
+            //    b) 持有者用 FileShare.None（最坏情况）→ 必须明确给 (read_error IOException)，
+            //       不许崩、不许静默返回空——"读不到"本身也要能看见。
+            var locked = Path.Combine(logDir, "play.log.err");
+            File.WriteAllText(locked, esc + "[2m[FRAME] locked-but-readable" + esc + "[0m" + Environment.NewLine);
+            bool readWhenSharedMode
+                ;
+            using (var hold = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+            {
+                var text6 = LaunchFailReport.BuildSummary(root, paths, -2005270523, "launcher_return");
+                readWhenSharedMode = text6.Contains("locked-but-readable") && !text6.Contains("read_error");
+            }
+            bool honestWhenExclusive;
+            using (var hold = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var text7 = LaunchFailReport.BuildSummary(root, paths, -2005270523, "launcher_return");
+                honestWhenExclusive = text7.Contains("play.log.err=(read_error IOException)");
+            }
+            log.Add($"[LAUNCH] ⑧ 被持有时的取证 -> FileShare.Read 时读到={readWhenSharedMode}"
+                + $" 独占锁时明确报 read_error={honestWhenExclusive}"
+                + $" {(readWhenSharedMode && honestWhenExclusive ? "PASS" : "FAIL")}");
+            if (!(readWhenSharedMode && honestWhenExclusive)) fails++;
+
             // ③ 门禁态不上报：调 Send 后本地只该留 launch_fail_skip=uitest，不许发网络
             var prevUi = Environment.GetEnvironmentVariable("GTA6BOX_UITEST");
             var prevAllow = Environment.GetEnvironmentVariable("GTA6BOX_SHELL_STAGE_ALLOW");

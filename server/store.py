@@ -284,16 +284,41 @@ def entitlement(device_id: str) -> dict[str, Any]:
     """按设备查授权状态（客户端重启后靠它判断是否被停用）。
 
     state:
-      active    至少有一个未停用的码绑定在本机
+      active    至少有一个未停用的码绑定在本机；或属下面的历史豁免（legacy）
       disabled  绑定在本机的码全部被停用（管理员主动动作）
-      none      本机没有任何码（从未激活）
+      none      codes 表没有绑定，devices 表也没有这条记录（真正的未注册设备）
+
+    历史豁免（legacy）
+    ------------------
+    register() 只在新设备那条路径上写 codes 绑定（第 208-210 行），在"注册必须带码"
+    这套逻辑上线之前注册的老设备只写了 devices 表。这些设备 devices 有记录、codes
+    一条绑定都没有：旧壳只看 Registered 就放行，新壳严格问本接口就会被判成"从未激活"
+    而弹重新激活。
+
+    devices 表里有这条记录本身就能证明它当初是带有效码注册进来的——register() 对新设备
+    是强制的（无码 / 码不存在 / 已停用 / 已被别的机器用，一律 PermissionError），所以
+    这条豁免不是放宽准入。此类设备返回 legacy=true，与正常激活的设备区分开，
+    且 ever_activated 保持 false（它确实没有激活码记录）。
+
+    代价（必须知道）：legacy 设备没有 codes 记录，**无法通过停用某个码来吊销**，
+    管理员只能删掉这台设备（delete_device）。
     """
+    now = int(time.time())
     with db() as c:
         rows = c.execute("SELECT code, disabled, used_at FROM codes WHERE device_id=? ORDER BY used_at",
                          (device_id,)).fetchall()
+        dev = None
+        if not rows:
+            dev = c.execute("SELECT id, first_seen FROM devices WHERE id=?", (device_id,)).fetchone()
     if not rows:
-        return {"state": "none", "ever_activated": False, "active_codes": 0,
-                "disabled_codes": 0, "codes": [], "checked_at": int(time.time())}
+        if dev is None:
+            return {"state": "none", "ever_activated": False, "legacy": False,
+                    "active_codes": 0, "disabled_codes": 0, "codes": [],
+                    "checked_at": now}
+        return {"state": "active", "ever_activated": False, "legacy": True,
+                "registered_at": int(dev["first_seen"] or 0),
+                "active_codes": 0, "disabled_codes": 0, "codes": [],
+                "checked_at": now}
     enabled = [r for r in rows if not r["disabled"]]
     masked = []
     for r in rows:
@@ -301,10 +326,11 @@ def entitlement(device_id: str) -> dict[str, Any]:
         masked.append((k[:5] + "-****-****-" + k[-4:]) if len(k) > 9 else k)
     return {"state": "active" if enabled else "disabled",
             "ever_activated": True,
+            "legacy": False,
             "active_codes": len(enabled),
             "disabled_codes": len(rows) - len(enabled),
             "codes": masked,
-            "checked_at": int(time.time())}
+            "checked_at": now}
 
 def add_probe(fingerprint: str, gpu: str, vendor: str, cpu: str, ram_mb: int, os_name: str) -> int:
     """探针上报：只记硬件画像，不建设备、不占激活码。"""
