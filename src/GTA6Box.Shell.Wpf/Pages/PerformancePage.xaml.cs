@@ -185,6 +185,16 @@ public partial class PerformancePage : UserControl
           return true;
       }
 
+      /// <summary>门禁：页面实例被缓存后，测试改过的草稿要放回磁盘真值，别污染后续断言。</summary>
+      public void ResetDraftForTest()
+      {
+          if (_ed is not null) _ed.ReloadFromDisk();
+          RefreshPillControls();
+          RefreshDraft();
+          UpdateImpacts(_lastSnap ?? UiSnapshot.Empty);
+          SyncSummaryStrip();
+      }
+
       /// <summary>门禁：某个值胶囊当前的显示文本。</summary>
       public string PillTextForTest(string automationId)
       {
@@ -292,6 +302,55 @@ public partial class PerformancePage : UserControl
     {
         var (w, bad) = ShowDiffAndWrite();
         ShellStatus.Note(w == 0 && bad == 0 ? "查看差异：没有待写入项" : $"查看差异：写入 {w} 项，未生效 {bad} 项");
+    }
+
+    /// <summary>回滚上次：与启动台共用 ParamEditor 的真实快照目录；确认后恢复并回读刷新本页。</summary>
+    private void OnRollback(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+        var snap = ParamEditor.LatestSnapshot(Root);
+        if (snap is null)
+        {
+            ShellDialog.Show(owner, "回滚上次",
+                new (string, string)[] { ("快照", "还没有") },
+                "还没有写入过快照：点一次「写入并应用」后，这里就能回滚。",
+                new (string, Action?, bool)[] { ("我知道了", null, false) });
+            return;
+        }
+        ShellDialog.Show(owner, "回滚上次",
+            new (string, string)[] { ("来源", System.IO.Path.GetFileName(snap)), ("写回", "settings.ini") },
+            "将用上一份快照覆盖当前参数并重新读取配置，尚未写入的草稿会被丢弃。",
+            new (string, Action?, bool)[]
+            {
+                ("取消", null, false),
+                ("确认回滚", () => DoRollback(owner), true),
+            });
+    }
+
+    private void DoRollback(Window? owner)
+    {
+        var (ok, source, error) = ParamEditor.RestoreLastSnapshot(Root);
+        if (!ok)
+        {
+            if (error == "none")
+                ShellDialog.Show(owner, "回滚上次",
+                    new (string, string)[] { ("快照", "还没有") },
+                    "还没有写入过快照：点一次「写入并应用」后，这里就能回滚。",
+                    new (string, Action?, bool)[] { ("我知道了", null, false) });
+            else
+                HealthActions.Blocked(owner, "回滚上次", "写回配置失败", "可能配置文件被占用，关掉游戏再试一次。");
+            return;
+        }
+        // 强制回读：Actual/Draft 都以刚恢复的磁盘内容为准，胶囊/影响列/结论条/草稿条一起刷新
+        if (_ed is not null) _ed.ReloadFromDisk();
+        RefreshPillControls();
+        RefreshDraft();
+        Apply(UiSnapshot.Load(Root));
+        ShellStatus.Note("回滚上次：已恢复快照 " + System.IO.Path.GetFileName(source));
+        ShellDialog.Show(owner, "已回滚",
+            new (string, string)[] { ("来源", System.IO.Path.GetFileName(source)), ("写回", "settings.ini") },
+            "已用上一份快照覆盖当前配置，并重新读取。",
+            new (string, Action?, bool)[] { ("我知道了", null, false) });
     }
 
     private void OnWrite(object sender, RoutedEventArgs e)

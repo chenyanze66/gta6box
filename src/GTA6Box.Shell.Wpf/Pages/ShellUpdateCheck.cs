@@ -86,7 +86,13 @@ internal static class ShellUpdateCheck
             var m = await api.LatestAsync(CancellationToken.None).ConfigureAwait(false);
             ShellUpdater.Log(root, "check_step=latest_done has_client=" + (m?.Client is not null));
             var client = m?.Client;
-            if (client is null) { ShellUpdater.Log(root, "shell_stage_skip=no_client reason=" + reason); return false; }
+            if (client is null)
+            {
+                // 服务端明确没有新壳目标：旧 pending 的期望已经失效，一并作废。
+                ShellUpdater.InvalidatePending(root, "no_client");
+                ShellUpdater.Log(root, "shell_stage_skip=no_client reason=" + reason);
+                return false;
+            }
 
             var deviceId = DeviceIdentity.Load(Path.Combine(root, "data", "device.json")).DeviceId;
             var hit = ShellUpdater.WpfRolloutHit(client.WpfRollout, deviceId);
