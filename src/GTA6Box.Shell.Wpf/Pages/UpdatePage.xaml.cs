@@ -181,20 +181,30 @@ public partial class UpdatePage : UserControl
 
     private static bool SameVersion(string a, string b) =>
         string.Equals(a.Trim().TrimStart('v', 'V'), b.Trim().TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase);
-    /// <summary>真链路：Shell.RunUpdateNow（单飞锁在 Core 侧）。</summary>
+    /// <summary>真链路：Shell.RunUpdateNow（页面 _running 管按钮重入，UpdateGate 管跨入口单飞）。</summary>
     private async Task<ClientRunView> RealRunner(CancellationToken ct, IProgress<UpdateProgressView> prog)
     {
-        // 直接走 Client.Core（WPF 壳没引用 Client.App 的 Shell，且单飞锁在 UpdatePage._running 已有一道）
-        var paths = new GTA6Box.Core.AppPaths(Root);
-        paths.EnsureLayout();
-        var cfg = AppConfig.Load(Root);
-        var id = DeviceIdentity.Load(Path.Combine(Root, "data", "device.json"));
-        var client = new UpdateClient(paths, cfg, id, m => (StatusSink ?? ShellStatus.Note)("更新：" + m));
-        var run = await client.RunOnceAsync(true, ct);
-        var kind = Classify(run.Error);
-        return new ClientRunView(
-            run.Updated, run.UpToDate, run.Error, kind,
-            run.RetryAfter, run.FromVersion, run.ToVersion, run.BytesFetched);
+        // 后台调度可能正在跑 UpdateClient：拿不到共享闸立即返回，绝不并发更新。
+        if (!await UpdateGate.TryEnterAsync().ConfigureAwait(false))
+            return new ClientRunView(false, false, UpdateGate.BusyMessage, "Busy", 0, null, null, 0);
+        try
+        {
+            // 直接走 Client.Core（WPF 壳没引用 Client.App 的 Shell）
+            var paths = new GTA6Box.Core.AppPaths(Root);
+            paths.EnsureLayout();
+            var cfg = AppConfig.Load(Root);
+            var id = DeviceIdentity.Load(Path.Combine(Root, "data", "device.json"));
+            var client = new UpdateClient(paths, cfg, id, m => (StatusSink ?? ShellStatus.Note)("更新：" + m));
+            var run = await client.RunOnceAsync(true, ct).ConfigureAwait(false);
+            var kind = Classify(run.Error);
+            return new ClientRunView(
+                run.Updated, run.UpToDate, run.Error, kind,
+                run.RetryAfter, run.FromVersion, run.ToVersion, run.BytesFetched);
+        }
+        finally
+        {
+            UpdateGate.Exit();
+        }
     }
 
     private void OnProgress(UpdateProgressView p)
@@ -235,7 +245,11 @@ public partial class UpdatePage : UserControl
         if (r.UpToDate) text = "已是最新版本";
         else if (r.Updated) text = "已更新到 " + (r.ToVersion ?? "新版本");
         else if (r.RetryAfter > 0) text = "游戏运行中，退出后再更新";
-        else if (!string.IsNullOrEmpty(r.Error)) text = KindText(r.ErrorKind) + "：" + r.Error;
+        else if (!string.IsNullOrEmpty(r.Error))
+        {
+            var kindText = KindText(r.ErrorKind);
+            text = string.IsNullOrEmpty(kindText) || kindText == r.Error ? r.Error! : kindText + "：" + r.Error;
+        }
         else text = "这次没有完成更新";
 
         ProgressText = text;
@@ -266,6 +280,7 @@ public partial class UpdatePage : UserControl
         "Network" => "网络不通",
         "Activation" => "设备未激活",
         "Claim" => "没抢到更新名额",
+        "Busy" => "已有更新在进行中",
         "Unknown" => "更新没完成",
         _ => "",
     };

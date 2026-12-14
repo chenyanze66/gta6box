@@ -409,15 +409,16 @@ public partial class PerformancePage : UserControl
 
     public void AdjustRowsPublic() => AdjustRows();
 
-    /// <summary>行高自适应：clamp(可用高/7, 47, 70)，两档都能出满 7 行。</summary>
+    /// <summary>行高自适应：XAML 实际为表头 + 6 行数据（共 7 行），按 6 个数据行铺满可用高度（clamp 47..70）。</summary>
     private void AdjustRows()
     {
         var table = FindTable();
-        if (table is null || table.RowDefinitions.Count < 8) return;
+        if (table is null || table.RowDefinitions.Count < 7) return;
         double avail = table.ActualHeight - table.RowDefinitions[0].ActualHeight;
         if (avail <= 0) return;
-        double h = Math.Floor(Math.Clamp(avail / 7.0, 47, 70));
-        for (int i = 1; i < 8; i++) table.RowDefinitions[i].Height = new GridLength(h);
+        int dataRows = table.RowDefinitions.Count - 1;
+        double h = Math.Floor(Math.Clamp(avail / dataRows, 47, 70));
+        for (int i = 1; i < table.RowDefinitions.Count; i++) table.RowDefinitions[i].Height = new GridLength(h);
         LastTableHeight = avail; LastRowHeight = h;
     }
 
@@ -450,7 +451,7 @@ public partial class PerformancePage : UserControl
         void Walk(DependencyObject d)
         {
             if (hit is not null) return;
-            if (d is Grid g && g.RowDefinitions.Count >= 8 && g.ColumnDefinitions.Count == 3) { hit = g; return; }
+            if (d is Grid g && g.RowDefinitions.Count >= 7 && g.ColumnDefinitions.Count == 3) { hit = g; return; }
             int c = VisualTreeHelper.GetChildrenCount(d);
             for (int i = 0; i < c; i++) Walk(VisualTreeHelper.GetChild(d, i));
         }

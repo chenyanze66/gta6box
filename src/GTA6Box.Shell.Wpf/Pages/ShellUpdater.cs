@@ -284,7 +284,7 @@ public static class ShellUpdater
 
 
     // ── 2. 失败上报（四种 detail）─────────────────────────────────────
-    /// <summary>detail 取值：sha_mismatch / no_variant / boot_timeout / crash。</summary>
+    /// <summary>detail 取值：sha_mismatch / no_variant / boot_timeout / crash，或 RESULT FAIL 后的真实原因（backup_failed / revert_done / revert_failed 等）。</summary>
     public static void Report(string root, string detail)
     {
         try
@@ -319,13 +319,16 @@ public static class ShellUpdater
 
         try
         {
+            // 批处理里的 copy/move/start 一律用绝对路径，不依赖 cmd 当前目录。
+            targetExe = System.IO.Path.GetFullPath(targetExe);
+            var pendingPath = System.IO.Path.GetFullPath(pending.Path);
             Directory.CreateDirectory(TempDir);
             try { File.Delete(SwapLogPath); } catch { }
             try { File.Delete(HandledPath); } catch { }
             var bat = System.IO.Path.Combine(TempDir, "swap.bat");
             var backupDir = System.IO.Path.Combine(root, "backup");
             Directory.CreateDirectory(backupDir);
-            var backup = System.IO.Path.Combine(backupDir, "shell-pending-swap.exe");
+            var backup = System.IO.Path.GetFullPath(System.IO.Path.Combine(backupDir, "shell-pending-swap.exe"));
 
             // 每一步都用**绝对路径直写**日志，不用 `set LOG=...`：真机端到端里那种写法整份日志
             // 一行都没出来（目录在、文件空），导致 CleanupOnStart 永远读不到末行，
@@ -348,15 +351,37 @@ public static class ShellUpdater
                 "if errorlevel 1 ( " + L("RESULT FAIL backup_failed") + " & exit /b 3 )",
                 L("STEP backup_done"),
                 // ③ 同名替换
-                "move /y \"" + pending.Path + "\" \"" + targetExe + "\" >nul 2>&1",
+                "move /y \"" + pendingPath + "\" \"" + targetExe + "\" >nul 2>&1",
                 "if errorlevel 1 ( " + L("RESULT FAIL no_variant") + " & exit /b 4 )",
                 L("STEP move_done"),
             };
             // ④ 起新壳（断言里可以关掉，避免验日志时真弹一个窗口；生产恒为 true）
+            var exeName = System.IO.Path.GetFileName(targetExe);
+            // launchShell=false 只跳过「启动 + 探活」，探活/回滚代码仍写进 bat 供断言检查文本，
+            // 但运行流用 goto 绕过它，保持 ShellSwapLogAssert 的免启动直通语义。
+            if (!launchShell) lines.Add("goto swap_verify_ok");
+            // 先标探活中：新壳启动后会读 gtaswap.log，见到这个中间态不能误报 crash。
+            lines.Add(L("STEP verify_pending"));
             if (launchShell) lines.Add("start \"\" \"" + targetExe + "\"");
+            // start 成功不等于新壳能起来：等 5 秒再按进程名探活。
+            // timeout 在无控制台/输入被重定向时会立即失败，用 ping 兜底保证真的等够 5 秒。
+            lines.Add("timeout /t 5 /nobreak >nul 2>&1 || ping -n 6 127.0.0.1 >nul");
+            lines.Add("tasklist /FI \"IMAGENAME eq " + exeName + "\" | find /I \"" + exeName + "\" >nul");
+            lines.Add("if errorlevel 1 goto swap_revert");
+            lines.Add(":swap_verify_ok");
             lines.Add(L("STEP verify_done"));
             lines.Add(L("RESULT OK"));
             lines.Add("del \"%~f0\" >nul 2>&1");
+            lines.Add("exit /b 0");
+            // 探活失败：把替换前的备份覆盖回目标；如实记录回滚成功还是失败。
+            lines.Add(":swap_revert");
+            lines.Add("copy /y \"" + backup + "\" \"" + targetExe + "\" >nul 2>&1");
+            lines.Add("if errorlevel 1 goto swap_revert_failed");
+            lines.Add(L("RESULT FAIL revert_done"));
+            lines.Add("exit /b 5");
+            lines.Add(":swap_revert_failed");
+            lines.Add(L("RESULT FAIL revert_failed"));
+            lines.Add("exit /b 6");
 
             File.WriteAllLines(bat, lines, new UTF8Encoding(false));   // 纯 ASCII 内容
             // 先留一份 bat 副本再执行：失败时有真实内容可查，不靠猜
@@ -452,26 +477,36 @@ public static class ShellUpdater
                 try { handled = File.Exists(HandledPath) ? File.ReadAllText(HandledPath).Trim() : ""; } catch { }
                 if (handled != stamp)
                 {
-                    sawSwapLog = true;
                     var all = File.ReadAllLines(SwapLogPath);
                     var last = all.LastOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "";
-                    if (!last.StartsWith("RESULT OK", StringComparison.OrdinalIgnoreCase))
+                    // 新壳已被 start 拉起、替换器仍在 5 秒探活窗口内：这份日志还没到终态，
+                    // 不能当失败处理（否则每次成功换壳的新进程都会误报一次 crash / 清 pending）。
+                    if (string.Equals(last, "STEP verify_pending", StringComparison.OrdinalIgnoreCase))
                     {
-                        detail = last.Contains("no_variant") ? "no_variant"
-                               : last.Contains("backup_failed") ? "no_variant"
-                               : last.Contains("RESULT FAIL") ? "crash"
-                               : "crash";
-                        // 归档日志便于回溯
-                        try
-                        {
-                            Directory.CreateDirectory(System.IO.Path.Combine(root, "logs"));
-                            File.Copy(SwapLogPath, System.IO.Path.Combine(root, "logs",
-                                "gtaswap-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log"), true);
-                        }
-                        catch { }
+                        Log(root, "swap_log_pending last=" + last);
                     }
-                    try { File.WriteAllText(HandledPath, stamp); } catch { }
-                    Log(root, "swap_log_handled last=" + (last.Length == 0 ? "(empty)" : last));
+                    else
+                    {
+                        sawSwapLog = true;
+                        if (!last.StartsWith("RESULT OK", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // 原样记录 RESULT FAIL 后面的真实原因；没有该标记的残缺日志仍归 crash。
+                            const string failMark = "RESULT FAIL";
+                            var failAt = last.IndexOf(failMark, StringComparison.OrdinalIgnoreCase);
+                            var reason = failAt >= 0 ? last[(failAt + failMark.Length)..].Trim() : "";
+                            detail = reason.Length > 0 ? reason : "crash";
+                            // 归档日志便于回溯
+                            try
+                            {
+                                Directory.CreateDirectory(System.IO.Path.Combine(root, "logs"));
+                                File.Copy(SwapLogPath, System.IO.Path.Combine(root, "logs",
+                                    "gtaswap-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log"), true);
+                            }
+                            catch { }
+                        }
+                        try { File.WriteAllText(HandledPath, stamp); } catch { }
+                        Log(root, "swap_log_handled last=" + (last.Length == 0 ? "(empty)" : last));
+                    }
                 }
                 else Log(root, "swap_log_already_handled");
             }
