@@ -58,8 +58,9 @@ public static class VramInfo
             PdhCollectQueryData(q);
             if (PdhGetFormattedCounterValue(c, 0x00000200, IntPtr.Zero, out var v) != 0) return null;
             var usedGb = v.doubleValue / 1024 / 1024 / 1024;
-            var hw = HardwareDetect.Load(null);
-            return (usedGb, hw is null ? 0 : hw.VramMb / 1024.0);
+            // HardwareDetect.Load 需要安装根目录（传 null 会在 Path.Combine 抛异常被 catch 吞掉）；
+            // 这里拿不到 root，总量返回 0，由 VramProfile.Resolve 按“显存未识别”走 6144MB 保守档。
+            return (usedGb, 0);
         }
         catch { return null; }
         finally { if (q != IntPtr.Zero) PdhCloseQuery(q); }

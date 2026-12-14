@@ -202,12 +202,20 @@ public sealed class UpdateEngine
     public async Task<ApplyResult> ApplyArchiveAsync(Manifest manifest, IProgress<ApplyProgress>? progress = null,
         CancellationToken ct = default)
     {
+        var current = _paths.ReadCurrent();
+        string? blocked = null;
+        if (manifest.Revoked.Contains(manifest.Latest, StringComparer.OrdinalIgnoreCase))
+            blocked = "版本 " + manifest.Latest + " 已被服务端吊销";
+        if (manifest.Min is not null && current is not null && string.CompareOrdinal(current, manifest.Min) < 0)
+            blocked ??= "当前版本 " + current + " 低于最低支持版本 " + manifest.Min;
+        if (blocked is not null)
+            return ApplyResult.Fail(blocked, current, manifest.Latest);
+
         var a = manifest.Archive;
         if (a is null || string.IsNullOrWhiteSpace(a.Url))
-            return new ApplyResult(false, "manifest 没有 archive 信息", 0, 0, _paths.ReadCurrent(), manifest.Latest);
+            return new ApplyResult(false, "manifest 没有 archive 信息", 0, 0, current, manifest.Latest);
 
         _paths.EnsureLayout();
-        var current = _paths.ReadCurrent();
         var targetDir = _paths.VersionDir(manifest.Latest);
         var tmpDir = targetDir + ".tmp";
         var workDir = Path.Combine(_paths.DataDir, "update");
@@ -262,8 +270,27 @@ public sealed class UpdateEngine
             return new ApplyResult(false, "解压后校验失败", fetched, 0, current, manifest.Latest);
         }
 
-        if (Directory.Exists(targetDir)) Directory.Delete(targetDir, true);
-        Directory.Move(tmpDir, targetDir);
+        // 先备份旧目录再切换；切换失败把旧目录移回去，避免 force 重装失败后连当前版本都没了
+        var backupDir = targetDir + ".bak";
+        var hadTarget = Directory.Exists(targetDir);
+        if (hadTarget)
+        {
+            if (Directory.Exists(backupDir)) TryDeleteDir(backupDir);
+            Directory.Move(targetDir, backupDir);
+        }
+        try
+        {
+            Directory.Move(tmpDir, targetDir);
+        }
+        catch
+        {
+            if (hadTarget && Directory.Exists(backupDir) && !Directory.Exists(targetDir))
+            {
+                try { Directory.Move(backupDir, targetDir); } catch { }
+            }
+            throw;
+        }
+        TryDeleteDir(backupDir);
         TryDelete(zip);
 
         File.WriteAllText(Path.Combine(targetDir, ".manifest.json"), manifest.ToJson());
