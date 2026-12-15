@@ -27,7 +27,11 @@ public static class ShellUpdater
 
     /// <summary>测试用：把替换器工作目录指到独立沙箱，别和生产共用 %TEMP%\gta6box-shell（并发会互相踩）。</summary>
     internal static string? TempDirOverride;
-    private static string TempDir => TempDirOverride ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gta6box-shell");
+    /// <summary>进程级沙箱：GTA6BOX_SHELL_TEMP_DIR 把替换器临时目录（gtaswap.log / gtaswap.handled / 下载件）指到独立目录，不碰共享的 %TEMP%\gta6box-shell。</summary>
+    private static string TempDir => TempDirOverride
+        ?? (Environment.GetEnvironmentVariable("GTA6BOX_SHELL_TEMP_DIR") is { Length: > 0 } d
+            ? d
+            : System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gta6box-shell"));
     private static string SwapLogPath => System.IO.Path.Combine(TempDir, "gtaswap.log");
     /// <summary>日志已处理标记：**不删 gtaswap.log**（它是熔断唯一输入），靠这个标记避免重复上报。</summary>
     private static string HandledPath => System.IO.Path.Combine(TempDir, "gtaswap.handled");

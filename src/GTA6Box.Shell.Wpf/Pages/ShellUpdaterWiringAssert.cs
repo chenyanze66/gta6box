@@ -74,6 +74,8 @@ internal static class ShellUpdaterWiringAssert
             { UseShellExecute = false, CreateNoWindow = true };
             psi.Environment["GTA6BOX_NEW_UI"] = "1";
             psi.Environment["GTA6BOX_SHELL_UPDATE_STAGE"] = stageSpec;
+            // --shot 默认不处理更新暂存注入（防冒烟误触发）；本条接线断言显式放行。
+            psi.Environment["GTA6BOX_SHOT_STAGE_ALLOW"] = "1";
             // 这个子进程走普通启动路径：必须关掉自启项自愈，否则它会把用户机器上的 Run 项改成调试产物路径
             psi.Environment["GTA6BOX_NO_AUTOSTART_HEAL"] = "1";
             psi.Environment.Remove("GTA6BOX_UITEST");   // 走普通启动路径，才叫"真入口"

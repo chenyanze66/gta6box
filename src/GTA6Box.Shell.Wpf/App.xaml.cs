@@ -138,12 +138,22 @@ public partial class App : Application
         // 本壳**就是产品**：双击桌面图标 / 安装根主 exe 必须能直接起来，不许依赖外部环境变量
         // （快捷方式设不了环境变量，靠 .bat 兜着是历史遗留，那个 bat 也正是桌面图标显示成白窗口的根源）。
         // 所以判据反过来：未设置=放行；只有显式 GTA6BOX_NEW_UI=0 才关断（留给对比排查/紧急止血用）。
-        // 壳自动替换：启动期清 .new/.part 残留 + 读上次替换日志（末行不是 RESULT OK 就上报并提示，禁止静默）
-        try { _shellSwapIssue = Pages.ShellUpdater.CleanupOnStart(_root); } catch { }
+        // 截图/一次性模式（--shot）只负责渲染一帧：它不是壳的正常生命周期，不能碰换壳状态。
+        // 2026-12-15：以前 CleanupOnStart 无条件执行 → 冒烟用的 --shot 进程会读/写共享 %TEMP%\gta6box-shell\gtaswap.log / gtaswap.handled，
+        // 把真实客户端的换壳结果标成已处理 → 真实客户端下次启动漏处理。现在 --shot 跳过 CleanupOnStart（换壳状态处理不属于截图职责）。
+        bool shotOnly = _shotPath is not null;
+        if (!shotOnly)
+        {
+            // 壳自动替换：启动期清 .new/.part 残留 + 读上次替换日志（末行不是 RESULT OK 就上报并提示，禁止静默）
+            try { _shellSwapIssue = Pages.ShellUpdater.CleanupOnStart(_root); } catch { }
+        }
 
         // 运行期更新的**真实接线点**（测试也走这条）：命中→下载→落 pending，不碰界面、不退出。
         // 门禁用一个受控 seam 注入"已下载好的新壳"，这样断言走的是启动路径本身，不是直接调方法。
+        // --shot 下默认不处理该注入（截图冒烟不受继承的 GTA6BOX_SHELL_UPDATE_STAGE 影响）；
+        // 只有 ShellUpdaterWiringAssert 显式设置 GTA6BOX_SHOT_STAGE_ALLOW=1 的接线测试才放行。
         var stageSpec = Environment.GetEnvironmentVariable("GTA6BOX_SHELL_UPDATE_STAGE");
+        if (shotOnly && Environment.GetEnvironmentVariable("GTA6BOX_SHOT_STAGE_ALLOW") != "1") stageSpec = null;
         Order("step2 seam spec_len=" + (stageSpec?.Length ?? -1) + " shot=" + (_shotPath is null ? "null" : "set"));
         if (!string.IsNullOrWhiteSpace(stageSpec))
         {
