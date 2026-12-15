@@ -17,7 +17,9 @@ public sealed record UpdateProgressView(
 /// <summary>界面用的结果视图，带错误分类。</summary>
 public sealed record ClientRunView(
     bool Updated, bool UpToDate, string? Error, string ErrorKind,
-    int RetryAfter, string? FromVersion, string? ToVersion, long BytesFetched);
+    int RetryAfter, string? FromVersion, string? ToVersion, long BytesFetched,
+    // 显式结果类型（GameRunning / WaitingForSlot / LeaseRevoked / Updated / UpToDate / Failed …）。默认空串兼容旧构造调用。
+    string Outcome = "");
 
 public partial class UpdatePage : UserControl
 {
@@ -197,9 +199,13 @@ public partial class UpdatePage : UserControl
             var client = new UpdateClient(paths, cfg, id, m => (StatusSink ?? ShellStatus.Note)("更新：" + m));
             var run = await client.RunOnceAsync(true, ct).ConfigureAwait(false);
             var kind = Classify(run.Error);
+            // 显式结果状态优先（不再让“任意 RetryAfter>0”被当成游戏运行中）
+            if (run.Outcome == ClientRunOutcome.LeaseRevoked) kind = "Revoked";
+            else if (run.Outcome == ClientRunOutcome.GameRunning) kind = "GameRunning";
+            else if (run.Outcome == ClientRunOutcome.WaitingForSlot) kind = "Waiting";
             return new ClientRunView(
                 run.Updated, run.UpToDate, run.Error, kind,
-                run.RetryAfter, run.FromVersion, run.ToVersion, run.BytesFetched);
+                run.RetryAfter, run.FromVersion, run.ToVersion, run.BytesFetched, run.Outcome.ToString());
         }
         finally
         {
@@ -241,20 +247,32 @@ public partial class UpdatePage : UserControl
     private void OnDone(ClientRunView r)
     {
         LastErrorKind = r.ErrorKind;
-        string text;
-        if (r.UpToDate) text = "已是最新版本";
-        else if (r.Updated) text = "已更新到 " + (r.ToVersion ?? "新版本");
-        else if (r.RetryAfter > 0) text = "游戏运行中，退出后再更新";
-        else if (!string.IsNullOrEmpty(r.Error))
-        {
-            var kindText = KindText(r.ErrorKind);
-            text = string.IsNullOrEmpty(kindText) || kindText == r.Error ? r.Error! : kindText + "：" + r.Error;
-        }
-        else text = "这次没有完成更新";
-
+        var text = DoneText(r);
         ProgressText = text;
         if (FindName("VtUpdateState") is TextBlock st) st.Text = text;
         (StatusSink ?? ShellStatus.Note)("立即更新：" + text);
+    }
+
+    /// <summary>
+    /// 结果 → 用户可见文案（门禁/单测可直接调用）。显式 Outcome 优先，并兼容旧 ErrorKind；
+    /// 不再用 RetryAfter&gt;0 猜“游戏运行中”（撤销/排队也会带 RetryAfter）。
+    /// </summary>
+    public static string DoneText(ClientRunView r)
+    {
+        if (r.UpToDate) return "已是最新版本";
+        if (r.Updated) return "已更新到 " + (r.ToVersion ?? "新版本");
+        var outcome = r.Outcome ?? "";
+        if (outcome == "GameRunning" || r.ErrorKind == "GameRunning") return "游戏运行中，退出后再更新";
+        if (outcome == "LeaseRevoked" || r.ErrorKind == "Revoked")
+            return string.IsNullOrEmpty(r.Error) ? "下载名额被收回，本次已停止（已保留断点）" : r.Error!;
+        if (outcome == "WaitingForSlot" || r.ErrorKind == "Waiting")
+            return string.IsNullOrEmpty(r.Error) ? "正在排队等待下载名额，稍后会自动重试" : r.Error!;
+        if (!string.IsNullOrEmpty(r.Error))
+        {
+            var kindText = KindText(r.ErrorKind);
+            return string.IsNullOrEmpty(kindText) || kindText == r.Error ? r.Error! : kindText + "：" + r.Error;
+        }
+        return "这次没有完成更新";
     }
 
     /// <summary>错误分类：按契约的 ErrorKind 十值映射出人话，不直接抛异常字符串。</summary>
@@ -281,6 +299,9 @@ public partial class UpdatePage : UserControl
         "Activation" => "设备未激活",
         "Claim" => "没抢到更新名额",
         "Busy" => "已有更新在进行中",
+        "Revoked" => "下载名额被收回",
+        "Waiting" => "正在排队等待下载名额",
+        "GameRunning" => "游戏运行中",
         "Unknown" => "更新没完成",
         _ => "",
     };
