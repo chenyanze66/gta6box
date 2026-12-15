@@ -1,9 +1,9 @@
 {
-  "name": "larp",
-  "version": "v1.3.0dev",
+  "name": "vodka",
+  "version": "2026.12.15.2150",
   "launch": "play.ps1",
   "processes": [
-    "larp"
+    "vodka"
   ],
   "logFile": "logs/play.log",
   "closeGraceSeconds": 30

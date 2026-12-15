@@ -35,7 +35,7 @@ public static class GameLauncher
     }
 
     /// <summary>运行时的进程名，由 payload 的 runtime.json 注入；读不到时两套都认。</summary>
-    public static string[] GameProcessNames { get; set; } = { "larp", "darner" };
+    public static string[] GameProcessNames { get; set; } = { "vodka", "larp", "darner" };
 
     private static Process[] GameProcesses()
     {

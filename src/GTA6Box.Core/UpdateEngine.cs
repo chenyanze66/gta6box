@@ -296,7 +296,7 @@ public sealed class UpdateEngine
         progress?.Report(new ApplyProgress("verify", "校验解压结果", 0, 1, 0, 1));
         // 整包模式不再逐文件校验：manifest 的文件清单只对应 NVIDIA 包，AMD 包必然对不上。
         // 压缩包自身的 sha256 上面已校验，解压后只检查关键文件存在且非空。
-        var keyFiles = new[] { "play.ps1", Path.Combine("bin", "larp.exe"), "runtime.json", "quality-preset.ps1" };
+        var keyFiles = new[] { "play.ps1", Path.Combine("bin", "vodka.exe"), "runtime.json", "quality-preset.ps1" };
         var missing = new List<string>();
         foreach (var keyRel in keyFiles)
         {

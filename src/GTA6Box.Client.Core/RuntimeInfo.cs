@@ -9,8 +9,8 @@ namespace GTA6Box.Client.Core;
 /// </summary>
 public sealed record RuntimeInfo(string Name, string LaunchScript, string[] Processes, string LogFile)
 {
-    public static RuntimeInfo Default { get; } = new("darner", "play.ps1",
-        new[] { "larp", "darner" }, "");
+    public static RuntimeInfo Default { get; } = new("vodka", "play.ps1",
+        new[] { "vodka", "larp", "darner" }, "");
 
     public static RuntimeInfo Load(AppPaths paths)
     {

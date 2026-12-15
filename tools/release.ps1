@@ -1,5 +1,5 @@
 ﻿# 一次性发布：客户端 + 运行环境，同一个版本号
-# 用法: tools\release.ps1 -PayloadDir D:\Apps\Larp-payload
+# 用法: tools\release.ps1 -PayloadDir <GTA6Box VODKA 运行环境目录>  （本地 dev 已切 VODKA，发布前先跑 pack-payload 生成同号目录）
 param(
     [Parameter(Mandatory)][string]$PayloadDir,
     # 可选：AMD 显卡用的运行环境目录
@@ -38,15 +38,21 @@ if (-not (Test-Path -LiteralPath $payloadRoot -PathType Container)) {
     throw ('运行环境目录不存在：' + $payloadRoot)
 }
 $payloadProblems = @()
-$larpPath = Join-Path $payloadRoot 'bin\larp.exe'
-if (-not (Test-Path -LiteralPath $larpPath -PathType Leaf)) {
-    $payloadProblems += '缺少 bin\larp.exe'
+$vodkaPath = Join-Path $payloadRoot 'bin\vodka.exe'
+if (-not (Test-Path -LiteralPath $vodkaPath -PathType Leaf)) {
+    $payloadProblems += '缺少 bin\vodka.exe（2026-12-15 起运行环境为 VODKA）'
 } else {
-    $larpBytes = (Get-Item -LiteralPath $larpPath).Length
-    $larpMinBytes = 15 * 1MB
-    if ($larpBytes -lt $larpMinBytes) {
-        $payloadProblems += ('bin\larp.exe 只有 ' + $larpBytes + ' 字节，小于 15MB（' + $larpMinBytes + ' 字节）')
+    $vodkaBytes = (Get-Item -LiteralPath $vodkaPath).Length
+    if ($vodkaBytes -lt 25 * 1MB) {
+        $payloadProblems += ('bin\vodka.exe 只有 ' + $vodkaBytes + ' 字节，小于 25MB')
     }
+}
+$shaderDir = Join-Path $payloadRoot 'bin\shader-replace'
+if (-not (Test-Path -LiteralPath $shaderDir -PathType Container)) {
+    $payloadProblems += '缺少 bin\shader-replace 目录（VODKA 要求与 vodka.exe 同层）'
+} else {
+    $shaderCount = @(Get-ChildItem -LiteralPath $shaderDir -Recurse -File).Count
+    if ($shaderCount -lt 150) { $payloadProblems += ('bin\shader-replace 只有 ' + $shaderCount + ' 个文件，少于 150') }
 }
 $binDir = Join-Path $payloadRoot 'bin'
 if (-not (Test-Path -LiteralPath $binDir -PathType Container)) {
@@ -56,6 +62,9 @@ if (-not (Test-Path -LiteralPath $binDir -PathType Container)) {
     if ($binCount -lt 200) {
         $payloadProblems += ('bin 目录下只有 ' + $binCount + ' 个文件，少于 200 个')
     }
+}
+foreach ($reqRuntime in @('bin\D3D12\D3D12Core.dll', 'bin\dlss\nvngx_dlss.dll', 'bin\fsr\amd_fidelityfx_upscaler_dx12.dll', 'bin\streamline\sl.interposer.dll')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $payloadRoot $reqRuntime) -PathType Leaf)) { $payloadProblems += ('缺少运行库 ' + $reqRuntime) }
 }
 foreach ($requiredFile in @('runtime.json', 'play.ps1', 'quality-preset.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $payloadRoot $requiredFile) -PathType Leaf)) {
@@ -83,21 +92,19 @@ if ((Test-Path -LiteralPath $runtimePath -PathType Leaf) -and (Test-Path -Litera
     } catch {
         $payloadProblems += ('runtime.json 不是有效 JSON：' + $_.Exception.Message)
     }
-    $firstLine = [string](Get-Content -LiteralPath $playPath -TotalCount 1 -Encoding UTF8)
-    $playVerMatch = [regex]::Match($firstLine, 'v?(\d+\.\d+\.\d+[A-Za-z]*)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    # 统一版本口径（2026-12-15）：唯一版本源是 runtime.json.version；必须与客户端 ProductVersion（$Version）相同。
+    # 不再要求 play.ps1 第一行写内核版本，也不展示 VODKA 上游 0.7.x 作为内核版本。
     $runtimeVersion = ''
     if ($runtimeParsed) {
         if ($null -ne $runtimeInfo -and $null -ne $runtimeInfo.version) { $runtimeVersion = ([string]$runtimeInfo.version).Trim() }
         if (-not $runtimeVersion) { $payloadProblems += 'runtime.json 缺 version' }
-    }
-    if (-not $playVerMatch.Success) {
-        $payloadProblems += 'play.ps1 第一行找不到版本号'
-    }
-    if ($runtimeVersion -and $playVerMatch.Success) {
-        $normRuntime = $runtimeVersion.TrimStart('v', 'V').ToLowerInvariant()
-        $normPlay = $playVerMatch.Groups[1].Value.TrimStart('v', 'V').ToLowerInvariant()
-        if ($normRuntime -ne $normPlay) {
-            $payloadProblems += ('版本不一致：runtime.json.version=' + $runtimeVersion + '，play.ps1 第一行=' + $playVerMatch.Groups[1].Value)
+        $name = '' + $runtimeInfo.name
+        if ($name -ne 'vodka') { $payloadProblems += ('runtime.json.name=' + $name + '，期望 vodka') }
+        if ($runtimeVersion) {
+            $normRuntime = $runtimeVersion.TrimStart('v', 'V').ToLowerInvariant()
+            if ($normRuntime -ne $Version.ToLowerInvariant()) {
+                $payloadProblems += ('版本不一致：runtime.json.version=' + $runtimeVersion + '，客户端=' + $Version)
+            }
         }
     }
 }

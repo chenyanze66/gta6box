@@ -1,4 +1,5 @@
-﻿# GTA6Box 启动脚本（larp v1.3.0dev / 全量替换版）
+﻿# GTA6Box 启动脚本（VODKA 运行环境 / 全量替换版）
+# 统一版本：由包内 runtime.json/BUILD.txt 的 GTA6Box 版本号标识，不再显示单独内核版本
 # 客户端只传 -Exe；Series S/X、nv-profile、options.ini 都在这里自动处理。
 param(
     [string]$Exe = '',
@@ -11,8 +12,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $bin = Join-Path $root 'bin'
-$larp = Join-Path $bin 'larp.exe'
-if (-not (Test-Path $larp)) { Write-Host ('找不到 larp.exe（' + $bin + '）'); exit 1 }
+$vodka = Join-Path $bin 'vodka.exe'
+if (-not (Test-Path $vodka)) { Write-Host ('找不到 vodka.exe（' + $bin + '）'); exit 1 }
 
 if (-not $Exe) {
     if (-not $GameDir) { Write-Host '用法: play.ps1 -Exe <game_scarlett_master.exe>'; exit 1 }
@@ -315,7 +316,7 @@ $marker = if (Test-Path $globalMarker) { $globalMarker } else { Join-Path $root 
 if (-not (Test-Path $marker) -and -not $DryRun) {
     Write-Host ('设置显卡着色器堆为 ' + $heap + ' MB（需要管理员，会弹一次 UAC）…')
     try {
-        $p = Start-Process -FilePath $larp -ArgumentList @('nv-profile','--mb',[string]$heap) -Verb RunAs -PassThru -WindowStyle Hidden
+        $p = Start-Process -FilePath $vodka -ArgumentList @('nvprofile') -Verb RunAs -PassThru -WindowStyle Hidden
 try { $p | Wait-Process -Timeout 45 -ErrorAction Stop } catch { Write-Host '显卡堆设置未完成（可能是 UAC 没人点），跳过继续启动游戏' }
 if (Test-Path $globalMarker) { } elseif ($p -and $p.HasExited -and $p.ExitCode -eq 0) { Set-Content -Path $globalMarker -Value ('heap=' + $heap) -Encoding ascii }
         if ($p.ExitCode -eq 0) { Set-Content -Path $marker -Value ('heap=' + $heap) -Encoding ascii; Write-Host '显卡配置完成' }
@@ -370,8 +371,7 @@ $log = Join-Path $logs 'play.log'
 $env:LARP_CACHE_DIR = $cacheDir
 $env:LARP_DATA_DIR = $dataRoot
 $env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
-# 帧生成后端改用 NVIDIA Streamline（NGX 单队列 #173 / 多倍跳帧 #1905）
-if ($isNvidia) { $env:LARP_FG_BACKEND = 'streamline' } else { Remove-Item Env:LARP_FG_BACKEND -ErrorAction SilentlyContinue }
+$env:LARP_STREAMLINE_DIR = Join-Path $bin 'streamline'
 $env:LARP_FSR_PATH = Join-Path $bin 'fsr'
 $env:LARP_DS_TRIGGERS = '1'
 $__groot = Split-Path (Split-Path $PSCommandPath -Parent) -Parent
@@ -381,24 +381,25 @@ if (-not $env:LARP_PROMPTS -and (Test-Path $__pmf)) {
     if ($__v) { $env:LARP_PROMPTS = $__v }
 }
 if (-not $env:LARP_PROMPTS) { $env:LARP_PROMPTS = 'xbox' }
-$env:LARP_TRAINER = '1'
 # 提示文字用键盘按键，不显示手柄图标（F10 里也能改）
 # 帧率交给 settings.ini 的 frame_rate；LARP_FRAME_RATE 会覆盖它，不锁帧时按引擎约定写 0（不设上限）
 # 锁帧时直接写 30/40/60；不再把设置里的 default 或历史非法值写进环境变量
 $env:LARP_FRAME_RATE = if ($fpsCap -eq 'default') { '0' } else { [string]$fpsCap }
 # 帧生成解锁器：判据在上面的 Get-MfgUnlockerDecision（按架构）。不给时必须清掉，
 # 免得用户环境里残留旧值把 30 系的 DLSS 超分搞挂。
-if ($mfg.Enable) { $env:LARP_MFG_UNLOCKER = '1' }
+# VODKA 的 LARP_MFG_UNLOCKER 要的是 DLL 路径（不是 '1'）；DLL 随运行库放在 bin\mfg\（未安装或未启用则清掉环境变量）
+$mfgDll = Join-Path $bin 'mfg\MFGUnlocker.dll'
+if ($mfg.Enable -and (Test-Path $mfgDll)) { $env:LARP_MFG_UNLOCKER = $mfgDll }
 else { Remove-Item Env:LARP_MFG_UNLOCKER -ErrorAction SilentlyContinue }
 
-$larpArgs = @('run', ('"' + $title + '"'), '--execute')
-if ($useS) { $larpArgs += @('--console', 'series-s') }
-if ($budget -ne 'default') { $larpArgs += @('--stream-budget', $budget) }
-$larpArgs += '--'
-$larpArgs += '-skipToIIS'
+$vodkaArgs = @('run', ('"' + $title + '"'), '--execute')
+if ($useS) { $vodkaArgs += @('--console', 'series-s') }
+if ($budget -ne 'default') { $vodkaArgs += @('--stream-budget', $budget) }
+$vodkaArgs += '--'
+$vodkaArgs += '-skipToIIS'
 
 Set-Location $root
-$proc = Start-Process -FilePath $larp -ArgumentList $larpArgs -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+$proc = Start-Process -FilePath $vodka -ArgumentList $vodkaArgs -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
 $null = $proc.Handle
 $proc.WaitForExit()
 if (Test-Path ($log + '.err')) { Get-Content ($log + '.err') | Add-Content $log; Remove-Item ($log + '.err') -Force -ErrorAction SilentlyContinue }

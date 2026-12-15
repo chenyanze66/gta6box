@@ -44,10 +44,14 @@ public sealed class LaunchRunner
 
     public bool Busy => State is LaunchState.Starting or LaunchState.Running;
 
-    /// <summary>有没有 larp 在跑（本轮口径：进程名 larp）。</summary>
+    /// <summary>有没有运行环境进程在跑（VODKA 进程名 vodka；过渡期也认旧 Larp 的 larp）。</summary>
     public static bool LarpRunning()
     {
-        try { return Process.GetProcessesByName("larp").Length > 0; }
+        try
+        {
+            return Process.GetProcessesByName("vodka").Length > 0
+                || Process.GetProcessesByName("larp").Length > 0;
+        }
         catch { return false; }
     }
 
@@ -96,8 +100,9 @@ public sealed class LaunchRunner
 
         var installRoot = RuntimeSetup.InstallRoot(root);
         var script = Path.Combine(installRoot, "play.ps1");
-        var larp = Path.Combine(installRoot, "bin", "larp.exe");
-        if (!File.Exists(script) || !File.Exists(larp))
+        var runtimeExe = Path.Combine(installRoot, "bin", "vodka.exe");
+        if (!File.Exists(runtimeExe)) runtimeExe = Path.Combine(installRoot, "bin", "larp.exe");   // 兼容过渡期的旧版本目录
+        if (!File.Exists(script) || !File.Exists(runtimeExe))
         {
             Set(LaunchState.Failed, "启动器组件不完整，重新安装可修复");
             return;

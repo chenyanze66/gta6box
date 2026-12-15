@@ -443,9 +443,12 @@ public partial class App : Application
         _trayInvoked.Add("关闭游戏");
         try
         {
-            foreach (var p in System.Diagnostics.Process.GetProcessesByName("larp"))
+            foreach (var name in new[] { "vodka", "larp" })
             {
-                try { p.Kill(true); } catch { }
+                foreach (var p in System.Diagnostics.Process.GetProcessesByName(name))
+                {
+                    try { p.Kill(true); } catch { }
+                }
             }
         }
         catch { }

@@ -383,7 +383,7 @@ internal sealed class HttpListenerServer : IDisposable
                 AddEntry(z, "play.ps1", Encoding.UTF8.GetBytes("# mock play.ps1\n"));
                 var big = new byte[4 * 1024 * 1024];
                 new Random(42).NextBytes(big);
-                AddEntry(z, "bin/larp.exe", big);
+                AddEntry(z, "bin/vodka.exe", big);
                 AddEntry(z, "runtime.json", Encoding.UTF8.GetBytes("{\"name\":\"larp\",\"version\":\"mock\"}"));
                 AddEntry(z, "quality-preset.ps1", Encoding.UTF8.GetBytes("# mock preset\n"));
             }

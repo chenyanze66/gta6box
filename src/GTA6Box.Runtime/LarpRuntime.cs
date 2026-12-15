@@ -6,9 +6,10 @@ namespace GTA6Box.Runtime;
 /// <summary>larp（larpcity）的实现：play.ps1 + settings.ini + logs\play.log。</summary>
 public sealed class LarpRuntime : IGameRuntime
 {
+    // Id 保留 larp 兼容旧配置；实现已切到 VODKA（进程名 vodka；过渡期也认旧 larp）。
     public string Id => "larp";
-    public string DisplayName => "Larp";
-    public string[] ProcessNames => new[] { "larp" };
+    public string DisplayName => "VODKA";
+    public string[] ProcessNames => new[] { "vodka", "larp" };
 
     public RuntimeProbe Probe(string gameDir, string installRoot)
     {
@@ -29,8 +30,22 @@ public sealed class LarpRuntime : IGameRuntime
     {
         try
         {
-            var exe = Path.Combine(installRoot, "bin", "larp.exe");
-            if (File.Exists(exe)) return FileVersionInfo.GetVersionInfo(exe).FileVersion;
+            // 统一版本：唯一来源 runtime.json.version（不再显示 VODKA 上游 0.7.x 或旧 Larp 内核版本）
+            var json = Path.Combine(installRoot, "runtime.json");
+            if (File.Exists(json))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(json));
+                if (doc.RootElement.TryGetProperty("version", out var v))
+                {
+                    var ver = (v.GetString() ?? "").Trim();
+                    if (ver.Length > 0) return ver;
+                }
+            }
+            foreach (var name in new[] { "vodka.exe", "larp.exe" })
+            {
+                var exe = Path.Combine(installRoot, "bin", name);
+                if (File.Exists(exe)) return FileVersionInfo.GetVersionInfo(exe).FileVersion;
+            }
         }
         catch { }
         return null;

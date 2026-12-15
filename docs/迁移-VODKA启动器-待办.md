@@ -24,3 +24,12 @@
 - VODKA 与 Larp 的 options/quality-preset/环境变量兼容程度未知（它是 larp 分支，可能沿用部分 LARP_* 变量）；需读 README/CHANGELOG 与实测。
 - GPL-3.0 与现有发布/授权模型的兼容性需先确认。
 - 用户口径的“所有统一版本号”是否包括 VODKA 上游版本展示、安装后 About/诊断页的『内核版本』字段：暂按“不展示独立内核版本、统一为 GTA6Box 版本”执行。
+
+---
+
+## 更新（2026-12-15 晚）：本地初步替换已完成（未上线）
+
+- 用户指令：先不要提交线上，先本地。
+- 已在本地 dev 实施：`payload\play.ps1`（启动 `bin\vodka.exe`、`nvprofile` 无参数、`LARP_MFG_UNLOCKER` 改 DLL 路径、去掉 VODKA 不认的 `LARP_FG_BACKEND`/`LARP_TRAINER`、加 `LARP_STREAMLINE_DIR`）、`payload\runtime.json`（name=vodka, version=统一版本, processes=[vodka]）、`tools\pack-payload.ps1`（VODKA 结构闸 + 统一版本写入）、`tools\release.ps1` 前检、`UpdateEngine` 关键文件 `bin\vodka.exe`、`GameLauncher`/`RuntimeInfo`/`LaunchRunner`/`App.xaml.cs`/`GTA6Box.Runtime\LarpRuntime` 的进程与路径兼容、`RuntimeTag.cs` 改为单一版本源（runtime.json，不再读 larp.exe 内核版本）。
+- 本机 `D:\GTA6Box`：已安装 `versions\2026.12.15.2150`（415 文件，含 VODKA 0.7.3 vodka.exe/shader-replace + 复用并哈希核对过的 D3D12/DLSS/FSR/Streamline + mods），`current.txt` 已切到 `2026.12.15.2150`，`prev.txt=2026.12.15.0140`；`GTA6Box.exe` 已备份为 `GTA6Box.exe.old-2026.12.15.0140` 后替换为本机新构建（ProductVersion `2026.12.15.2150`）；老进程 pid 仍在运行旧映像，需用户重启壳才会用新客户端。
+- 详细验证与限制见 `docs\本轮开发验证-20261215-VODKA本地替换.md`。
