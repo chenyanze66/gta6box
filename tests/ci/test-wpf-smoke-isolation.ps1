@@ -90,7 +90,8 @@ try {
   [Environment]::SetEnvironmentVariable('TMP', $fakeTemp2, 'Process')
   [Environment]::SetEnvironmentVariable('GTA6BOX_SHELL_TEMP_DIR', $null, 'Process')
   [Environment]::SetEnvironmentVariable('GTA6BOX_SHOT_STAGE_ALLOW', '1', 'Process')
-  [Environment]::SetEnvironmentVariable('GTA6BOX_UITEST', (Join-Path $root 'should-not-run-selftest.txt'), 'Process')
+  $selfTestSentinel = Join-Path $root 'should-not-run-selftest.txt'   # 自测报告按约定写到 $root（不是 $fakeTemp2）
+  [Environment]::SetEnvironmentVariable('GTA6BOX_UITEST', $selfTestSentinel, 'Process')
   [Environment]::SetEnvironmentVariable('GTA6BOX_SELFTEST_MODE', '1', 'Process')
   [Environment]::SetEnvironmentVariable('GTA6BOX_NEW_UI', '0', 'Process')
   [Environment]::SetEnvironmentVariable('GTA6BOX_SHELL_UPDATE_STAGE', ($wpfExe + '|' + $exeSha + '|iso-evil'), 'Process')
@@ -107,12 +108,16 @@ try {
 }
 if ($outText.Trim()) { Write-Host ($outText -split "`n" | Select-Object -Last 8 | Out-String) }
 Check ($smokeRc -eq 0) 'smoke.ps1 exits 0 even with hostile parent env' ('rc=' + $smokeRc)
-Check ($outText -match 'cli') -and ($outText -match 'wpf') 'smoke.ps1 output shows cli + wpf passed' ''
+# 只认 smoke.ps1 结尾的 ASCII 机器结果行，并解析“实际通过项”列表；不再用无括号的布尔表达式 / 模糊子串（header 里本来就有 WPF）。
+$allPass = [regex]::Match($outText, '(?m)^\[smoke\] ALL-PASS: ([a-z0-9\-]+(?:,[a-z0-9\-]+)*)\s*$')
+$passedItems = @()
+if ($allPass.Success) { $passedItems = @($allPass.Groups[1].Value -split ',') }
+Check (($passedItems -contains 'cli') -and ($passedItems -contains 'server') -and ($passedItems -contains 'server-progress') -and ($passedItems -contains 'wpf')) 'smoke.ps1 ALL-PASS lists cli, server, server-progress and wpf as actually passed' ('items=[' + ($passedItems -join ',') + ']')
 $l2a = Snapshot $fakeLog2; $h2a = Snapshot $fakeHandled2; $p2a = Snapshot $realPending
 Check (Same $l2b $l2a) 'smoke.ps1: simulated real gtaswap.log unchanged'
 Check (Same $h2b $h2a) 'smoke.ps1: simulated real gtaswap.handled unchanged'
 Check (Same $p2b $p2a) 'smoke.ps1: simulated real shell-pending.json unchanged'
-Check (-not (Test-Path -LiteralPath (Join-Path $fakeTemp2 'should-not-run-selftest.txt'))) 'smoke.ps1: GTA6BOX_UITEST did not trigger selftest in WPF child'
+Check (-not (Test-Path -LiteralPath $selfTestSentinel)) 'smoke.ps1: GTA6BOX_UITEST report was not produced (selftest not triggered in WPF child)' ('path=' + $selfTestSentinel)
 
 Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 if ($fail -ne 0) { Write-Host ('[iso] FAIL: ' + $fail + ' failed'); exit 1 }

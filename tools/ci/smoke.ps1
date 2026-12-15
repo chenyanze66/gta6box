@@ -143,5 +143,12 @@ else {
   }
 }
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-if ($fail -ne 0) { Write-Host ('[smoke] 失败（已通过：' + ($passed -join ', ') + '）'); exit 1 }
+# 机器可校验的 ASCII 结果行（tests\ci\test-wpf-smoke-isolation.ps1 解析它判断实际通过项，不靠中文/模糊子串）：
+#   [smoke] ALL-PASS: cli,server,server-progress,wpf   或   [smoke] RESULT-FAIL: <已通过项或空>
+if ($fail -ne 0) {
+  Write-Host ('[smoke] 失败（已通过：' + ($passed -join ', ') + '）')
+  Write-Host ('[smoke] RESULT-FAIL: ' + ($passed -join ','))
+  exit 1
+}
 Write-Host ('[smoke] 全部通过（实测通过 ' + $passed.Count + ' 项：' + ($passed -join ', ') + '）')
+Write-Host ('[smoke] ALL-PASS: ' + ($passed -join ','))
