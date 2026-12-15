@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 
 namespace GTA6Box.Core;
 
@@ -185,6 +185,10 @@ public sealed class UpdateEngine
             }
         }
 
+        // 提交边界：到这里所有文件已下载/校验/落位。此前 ct 取消 → 抛 OCE，不碰 current.txt（旧版本仍可用）；
+        // 从这里开始不再观察 ct —— 成功切换后迟到的撤销/取消不能把安装判为未完成。
+        ct.ThrowIfCancellationRequested();
+
         File.WriteAllText(Path.Combine(plan.TargetDir, ".manifest.json"), manifest.ToJson());
         File.WriteAllText(Path.Combine(plan.TargetDir, ".pending"), DateTimeOffset.Now.ToString("O"));
 
@@ -233,6 +237,27 @@ public sealed class UpdateEngine
 
         if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
 
+        // 上次可能在「已下完并校验 → 解压/提交前」被取消：完整 zip 还在（.part 已被挪成 .zip）。
+        // 只要大小和 SHA-256 对得上，就把 zip 挪回 .part 走同一段后续逻辑（FetchAsync 见 have>=size 直接返回 0），不重下整包。
+        if (File.Exists(zip))
+        {
+            bool zipOk = false;
+            try
+            {
+                zipOk = (a.Size <= 0 || new FileInfo(zip).Length == a.Size)
+                        && string.Equals(await FileHasher.Sha256Async(zip, ct).ConfigureAwait(false), a.Sha256,
+                            StringComparison.OrdinalIgnoreCase);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { zipOk = false; }
+            if (zipOk)
+            {
+                if (File.Exists(part)) TryDelete(part);
+                File.Move(zip, part, overwrite: true);
+            }
+            else TryDelete(zip);
+        }
+
         var file = new ManifestFile
         {
             RelativePath = "payload-" + ArchiveTag(a.Url) + ".part",
@@ -266,6 +291,7 @@ public sealed class UpdateEngine
         progress?.Report(new ApplyProgress("extract", "解压运行环境", 0, 1, 0, 1));
         Directory.CreateDirectory(tmpDir);
         System.IO.Compression.ZipFile.ExtractToDirectory(zip, tmpDir);
+        ct.ThrowIfCancellationRequested();   // 解压本身不可中断（同步 API），但解压后立刻响应取消：不进入提交段
 
         progress?.Report(new ApplyProgress("verify", "校验解压结果", 0, 1, 0, 1));
         // 整包模式不再逐文件校验：manifest 的文件清单只对应 NVIDIA 包，AMD 包必然对不上。
@@ -286,6 +312,10 @@ public sealed class UpdateEngine
             return ApplyResult.Fail("解压后缺少关键文件: " + string.Join(", ", missing), current, manifest.Latest);
         }
         progress?.Report(new ApplyProgress("verify", "解压完成，关键文件齐全", 1, 1, 1, 1));
+
+        // 提交边界：此前 ct 取消 → 抛 OCE，不切换 current.txt（旧版本仍可用；zip 留在盘上供下次复用）；
+        // 从这里开始不再观察 ct —— 成功切换后迟到的撤销/取消不能把安装判为未完成。
+        ct.ThrowIfCancellationRequested();
 
         // 先备份旧目录再切换；切换失败把旧目录移回去，避免 force 重装失败后连当前版本都没了
         var backupDir = targetDir + ".bak";

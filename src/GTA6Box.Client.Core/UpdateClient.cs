@@ -46,7 +46,6 @@ public sealed class UpdateClient
     private readonly DeviceIdentity _id;
     private readonly Action<string> _log;
     private readonly ApiClient _api;
-    private volatile bool _paused;
 
     public UpdateClient(AppPaths paths, AppConfig cfg, DeviceIdentity id, Action<string> log)
     {
@@ -170,58 +169,84 @@ public sealed class UpdateClient
         }
         if (blocked is not null) ClearBlock();
 
-        if (_paused)
-        {
-            _paused = false;
-            _log("已被插队，本次跳过下载，等下一轮");
-            await ReportAsync("paused", current, false, "preempted by admin boost", ct).ConfigureAwait(false);
-            return new ClientRun(false, false, null, 90, current, null, 0);
-        }
-
         _log("开始更新 " + (current ?? "(未安装)") + " -> " + manifest.Latest);
         var source = Source("/f/" + manifest.Latest + "/");
         var engine = new UpdateEngine(_paths, source);
 
         var lease = claim.Lease ?? "";
-        var lastSent = DateTime.MinValue;
         ClearProgress();
-        var progress = new Progress<ApplyProgress>(p =>
-        {
-            WriteProgress(p);
-            var now = DateTime.UtcNow;
-            if ((now - lastSent).TotalSeconds < 2) return;
-            lastSent = now;
-            _ = SendProgress(lease, p.DoneBytes, p.TotalBytes);
-            _log("  " + p.Phase + " " + Percent(p) + "% " + (p.File ?? ""));
-        });
 
-        ApplyResult result;
+        // 租约撤销/暂停要真正取消在途 HTTP 读取与文件写入：runCts 是本次更新的内部取消源（调用者的 ct 取消也会级联进来）。
+        // 进度由后台泵串行发送（同一时间最多一个在途请求），结束时等待遗留请求退出，避免迟到回调污染下一轮。
+        using var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var pump = new LeaseProgressPump(this, lease, runCts, claim.LeaseProbe);
+        pump.Start();
+
+        ApplyResult? result = null;
+        string? applyError = null;
+        bool leaseCanceled = false;
         try
         {
-            // 服务端标了 archive 就走整包：下载一个 zip 再本地解压，省一半带宽
-            result = manifest is { Mode: "archive", Archive: not null }
-                ? await engine.ApplyArchiveAsync(WithPickedArchive(manifest), progress, ct).ConfigureAwait(false)
-                : await engine.ApplyAsync(manifest, progress, ct).ConfigureAwait(false);
+            try
+            {
+                // 服务端标了 archive 就走整包：下载一个 zip 再本地解压，省一半带宽
+                result = manifest is { Mode: "archive", Archive: not null }
+                    ? await engine.ApplyArchiveAsync(WithPickedArchive(manifest), pump, runCts.Token).ConfigureAwait(false)
+                    : await engine.ApplyAsync(manifest, pump, runCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;   // 调用者取消：向上抛 OperationCanceledException（finally 已等待在途请求退出）
+            }
+            catch (OperationCanceledException) when (runCts.IsCancellationRequested)
+            {
+                // 内部取消 = 服务端撤销了租约：引擎只在提交边界之前观察取消 → 旧版本仍可用、current.txt 未切换
+                leaseCanceled = true;
+            }
+            catch (Exception ex)
+            {
+                // 网络异常 / 校验失败 / 缺本厂商变体等：按安装失败处理，不是取消
+                applyError = ex.Message;
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            ClearProgress();
-            _log("更新异常: " + ex.Message);
-            await ReportAsync("apply_failed", manifest.Latest, false, ex.Message, ct).ConfigureAwait(false);
-            return new ClientRun(false, false, ex.Message, 0, current, null, 0);
-        }
-        if (!result.Success)
-        {
-            ClearProgress();
-            _log("更新失败: " + result.Error);
-            await ReportAsync("apply_failed", manifest.Latest, false, result.Error, ct).ConfigureAwait(false);
-            return new ClientRun(false, false, result.Error, 0, current, null, result.BytesFetched);
+            await pump.StopAsync().ConfigureAwait(false);
         }
 
+        if (leaseCanceled)
+        {
+            ClearProgress();
+            bool revoked = pump.StopReason == LeaseProgressPump.ReasonRevoked;
+            _log(revoked
+                ? "服务端已撤销本次下载名额，已停止下载（断点保留，版本不切换）"
+                : "本次更新已被取消（断点保留，版本不切换）");
+            if (revoked)
+                await ReportSafeAsync("paused", manifest.Latest, false, "lease revoked").ConfigureAwait(false);
+            return new ClientRun(false, false,
+                revoked ? "服务端已收回下载名额，本次已停止（已保留断点）" : "本次更新已取消（已保留断点）",
+                30, current, null, 0);
+        }
+        if (applyError is not null)
+        {
+            ClearProgress();
+            _log("更新异常: " + applyError);
+            await ReportSafeAsync("apply_failed", manifest.Latest, false, applyError).ConfigureAwait(false);
+            return new ClientRun(false, false, applyError, 0, current, null, 0);
+        }
+        if (result is null || !result.Success)
+        {
+            ClearProgress();
+            var err = result?.Error ?? "未知错误";
+            _log("更新失败: " + err);
+            await ReportSafeAsync("apply_failed", manifest.Latest, false, err).ConfigureAwait(false);
+            return new ClientRun(false, false, err, 0, current, null, result?.BytesFetched ?? 0);
+        }
+
+        // 提交边界已过（引擎在切换前最后一次 ct 检查）：此后迟到的撤销/取消不影响「安装成功」的结论。
         engine.CleanupStale(manifest.Latest);
         ClearProgress();
-        await ReportAsync("applied", manifest.Latest, true, "bytes=" + result.BytesFetched, ct)
-            .ConfigureAwait(false);
+        await ReportSafeAsync("applied", manifest.Latest, true, "bytes=" + result.BytesFetched).ConfigureAwait(false);
         _log("更新完成: " + manifest.Latest + "，写入 " + result.FilesWritten + " 个文件（可立即启动）");
 
         // 可选文件（DLSS 组件等）后台补，不挡启动
@@ -316,6 +341,20 @@ public sealed class UpdateClient
         => _api.ReportAsync(_id.DeviceId, _id.Token, kind, version, ok, detail, ct,
             Diagnostics.Summary(_paths.Root), ClientVersion, _paths.ReadCurrent());
 
+    /// <summary>终态上报（applied / apply_failed / paused）：用独立超时令牌，不受本次 run 取消或服务端撤销影响。</summary>
+    private async Task ReportSafeAsync(string kind, string? version, bool ok, string? detail)
+    {
+        try
+        {
+            using var to = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await ReportAsync(kind, version, ok, detail, to.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log("上报 " + kind + " 失败: " + ex.Message);
+        }
+    }
+
     /// <summary>拉取服务端指令：retry（解除本地封锁）、diag（上传诊断包）。</summary>
     private async Task PullInstructionsAsync(CancellationToken ct)
     {
@@ -341,6 +380,13 @@ public sealed class UpdateClient
                     await _api.DiagUploadAsync(_id.DeviceId, _id.Token, gz, Diagnostics.Meta(_paths.Root), ct)
                         .ConfigureAwait(false);
                     _log("诊断包已上传（" + (gz.Length / 1024) + " KB base64）");
+                    done.Add(item.Id);
+                }
+                else if (item.Kind == "paused")
+                {
+                    // 暂停指令是服务端抢占时写给「旧租约主人」的历史通知（preempt 时已清 slot）。
+                    // 下一轮开始拉到它：只确认，不再拿它去暂停刚申请到的新租约，否则会被旧指令反复暂停。
+                    _log("收到服务端暂停指令（上一轮名额已被收回），已确认，继续正常排队");
                     done.Add(item.Id);
                 }
             }
@@ -409,14 +455,108 @@ public sealed class UpdateClient
     private static int Percent(ApplyProgress p)
         => p.TotalBytes <= 0 ? 100 : (int)(p.DoneBytes * 100 / p.TotalBytes);
 
-    private async Task SendProgress(string lease, long done, long total)
+    /// <summary>
+    /// 本次更新的进度泵：串行发送 /api/progress（同一时间最多一个在途请求），
+    /// 只有下载阶段且字节有增长才发送（不制造“假进展”）；服务端声明 lease_probe 时，
+    /// 额外每 10 秒用相同 done/total 做一次纯租约探活（新服务端不会据此刷新 last_progress）。
+    /// 收到 revoked=true → 记原因并取消本次 runCts → 引擎的 HTTP 读取/写入与提交前检查真正取消。
+    /// </summary>
+    private sealed class LeaseProgressPump : IProgress<ApplyProgress>
     {
-        try
+        public const int ReasonRevoked = 1;
+        private const int ProgressIntervalMs = 2000;
+        private const int ProbeIntervalMs = 10000;
+        private readonly UpdateClient _owner;
+        private readonly string _lease;
+        private readonly CancellationTokenSource _runCts;
+        private readonly CancellationTokenSource _loopCts;
+        private readonly bool _probe;
+        private readonly object _lock = new();
+        private long _done, _total;
+        private bool _hasDownload;
+        private int _stopReason;
+        private volatile bool _stopped;
+        private Task? _loop;
+
+        public LeaseProgressPump(UpdateClient owner, string lease, CancellationTokenSource runCts, bool probe)
         {
-            if (lease.Length == 0) return;
-            await _api.ProgressAsync(_id.DeviceId, _id.Token, lease, done, total, CancellationToken.None)
-                .ConfigureAwait(false);
+            _owner = owner;
+            _lease = lease ?? "";
+            _runCts = runCts;
+            _probe = probe && _lease.Length > 0;
+            _loopCts = CancellationTokenSource.CreateLinkedTokenSource(runCts.Token);
         }
-        catch { }
+
+        public int StopReason => Volatile.Read(ref _stopReason);
+
+        public void Start()
+        {
+            if (_lease.Length == 0) return;   // 没租约（旧服务端/异常）→ 不发进度
+            _loop = Task.Run(() => LoopAsync(_loopCts.Token));
+        }
+
+        public void Report(ApplyProgress p)
+        {
+            if (_stopped) return;    // run 已结束：丢弃迟到回调，别写 progress.json 污染下一轮
+            _owner.WriteProgress(p);
+            _owner._log("  " + p.Phase + " " + Percent(p) + "% " + (p.File ?? ""));
+            // 只有下载字节增长才算“进展”；extract/verify 阶段的 0/1、1/1 不能拿来刷 last_progress
+            if (!string.Equals(p.Phase, "download", StringComparison.Ordinal)) return;
+            lock (_lock)
+            {
+                _done = p.DoneBytes;
+                _total = p.TotalBytes;
+                _hasDownload = true;
+            }
+        }
+
+        private async Task LoopAsync(CancellationToken tk)
+        {
+            long sentDone = -1, sentTotal = -1;
+            long lastMs = 0;
+            try
+            {
+                while (!tk.IsCancellationRequested)
+                {
+                    try { await Task.Delay(ProgressIntervalMs, tk).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
+
+                    long done, total; bool has;
+                    lock (_lock) { done = _done; total = _total; has = _hasDownload; }
+                    if (!has) continue;
+                    long nowMs = Environment.TickCount64;
+                    bool grew = done != sentDone || total != sentTotal;
+                    bool probeDue = _probe && lastMs != 0 && nowMs - lastMs >= ProbeIntervalMs;
+                    if (!grew && !probeDue) continue;
+
+                    sentDone = done; sentTotal = total; lastMs = nowMs;
+                    try
+                    {
+                        var resp = await _owner._api.ProgressAsync(_owner._id.DeviceId, _owner._id.Token,
+                            _lease, done, total, tk).ConfigureAwait(false);
+                        if (resp.Revoked)
+                        {
+                            Interlocked.CompareExchange(ref _stopReason, ReasonRevoked, 0);
+                            try { _runCts.Cancel(); } catch { }
+                            break;
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { /* 进度上报/探活网络失败不打断下载；下一拍再试 */ }
+                }
+            }
+            catch { }
+        }
+
+        public async Task StopAsync()
+        {
+            _stopped = true;
+            try { _loopCts.Cancel(); } catch { }
+            if (_loop is not null)
+            {
+                try { await _loop.ConfigureAwait(false); } catch { }
+            }
+            try { _loopCts.Dispose(); } catch { }
+        }
     }
 }

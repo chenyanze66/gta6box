@@ -885,6 +885,12 @@ def release_slot(actor: str = "admin") -> None:
 
 
 def progress(device_id: str, lease: str, done: int, total: int) -> dict[str, Any]:
+    """租约心跳/进度上报。
+
+    只有字节真正增长（done > 当前 bytes_done）才算「有下载进展」：刷新 last_progress、续 expires_at、记 bytes。
+    没有增长的上报（新客户端的纯租约探活，或旧客户端在 extract/verify 阶段报的 0/1、1/1）只回答租约是否还有效，
+    绝不刷新 last_progress —— 否则用空转上报就能无限绕过无进展抢占（NO_PROGRESS_STEAL）规则。
+    """
     now = time.time()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -892,8 +898,10 @@ def progress(device_id: str, lease: str, done: int, total: int) -> dict[str, Any
         if slot["lease"] != lease or slot["owner"] != device_id:
             c.execute("COMMIT")
             return {"ok": False, "revoked": True}
-        c.execute("UPDATE slot SET last_progress=?, expires_at=?, bytes_done=?, bytes_total=? WHERE id=1",
-                  (now, now + LEASE_TTL, done, total))
+        prev_done = slot["bytes_done"] or 0
+        if done > prev_done:
+            c.execute("UPDATE slot SET last_progress=?, expires_at=?, bytes_done=?, bytes_total=? WHERE id=1",
+                      (now, now + LEASE_TTL, done, total))
         c.execute("COMMIT")
         return {"ok": True, "ttl": LEASE_TTL}
 

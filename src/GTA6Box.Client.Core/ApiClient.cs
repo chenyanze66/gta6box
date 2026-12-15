@@ -16,7 +16,10 @@ public sealed record ClaimResponse(
     [property: JsonPropertyName("lease")] string? Lease,
     [property: JsonPropertyName("ttl")] int? Ttl,
     [property: JsonPropertyName("holder_age")] double? HolderAge,
-    [property: JsonPropertyName("manifest")] Manifest? Manifest);
+    [property: JsonPropertyName("manifest")] Manifest? Manifest,
+    // 新服务端在 granted 响应里带 lease_probe=true：表示 /api/progress 已支持“无字节增长的纯租约探活”
+    // （不刷新 last_progress）。旧服务端没有该字段 → 默认 false → 客户端不发无增长的探活，兼容旧行为。
+    [property: JsonPropertyName("lease_probe")] bool LeaseProbe = false);
 
 public sealed record PendingItem(
     [property: JsonPropertyName("id")] int Id,

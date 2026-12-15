@@ -309,6 +309,9 @@ def api_claim(body: ClaimIn):
     result = store.claim(body.device_id)
     if result.get("granted"):
         result["manifest"] = m
+        # 能力标记：本服务端 /api/progress 对“无字节增长的上报”不刷新 last_progress（纯租约探活安全）。
+        # 旧客户端忽略未知字段；新客户端没看到该标记时不发无增长探活，兼容旧服务端。
+        result["lease_probe"] = True
     return result
 
 
