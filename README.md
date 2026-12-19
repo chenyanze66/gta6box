@@ -4,7 +4,7 @@ GTA6Box 是面向 Windows 10 / 11 64 位的 GTA6 PC 版启动器：激活后下�
 
 [官网](https://chuanpiao.ltd/gta6box/) · [使用教程](https://chuanpiao.ltd/gta6box/guide.html) · [正式下载](https://chuanpiao.ltd/gta6/setup/v1/GTA6Box-Setup.exe)
 
-> 使用前需要激活；不含游戏本体，也不含个人手柄插件。功能说明按正式版 **2026.12.19.1235** 核实，实际版本以官网为准。
+> 使用前需要激活；不含游戏本体。功能说明按正式版 **2026.12.19.1235** 核实，实际版本以官网为准。
 
 ## 为什么选 GTA6Box
 
